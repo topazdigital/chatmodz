@@ -1957,7 +1957,7 @@ function AdminPage() {
   const [editingLevel, setEditingLevel] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
-  const [issuedActivation, setIssuedActivation] = useState<{ name: string; code: string; expiresInHours: number } | null>(null);
+  const [issuedActivation, setIssuedActivation] = useState<{ name: string; code: string; expiresInHours: number; email: string; emailSent: boolean; emailError: string | null } | null>(null);
   const [emailStatus, setEmailStatus] = useState<MailStatus | null>(null);
   const [testAddress, setTestAddress] = useState("");
   const [testing, setTesting] = useState(false);
@@ -2016,16 +2016,16 @@ function AdminPage() {
   const approve = async (application: any) => {
     try {
       const result = await action(`/api/chatmodz/admin/applications/${application.id}/approve`);
-      setIssuedActivation({ name: application.full_name, code: result.activationCode, expiresInHours: result.expiresInHours });
-      setNotice("Application approved. Copy the activation code and send it to the operator.");
+      setIssuedActivation({ name: application.full_name, code: result.activationCode, expiresInHours: result.expiresInHours, email: application.email, emailSent: Boolean(result.emailSent), emailError: result.emailError || null });
+      setNotice(result.emailSent ? `Application approved. The activation code was emailed to ${application.email}.` : `Application approved, but the email did not send${result.emailError ? `: ${result.emailError}` : "."} Copy the code and send it to the operator.`);
       await load("applications");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Approval failed"); }
   };
   const issueActivationCode = async (application: any) => {
     try {
       const result = await action(`/api/chatmodz/admin/applications/${application.id}/activation-code`);
-      setIssuedActivation({ name: application.full_name, code: result.activationCode, expiresInHours: result.expiresInHours });
-      setNotice("A new activation code is ready. The previous unused code has been invalidated.");
+      setIssuedActivation({ name: application.full_name, code: result.activationCode, expiresInHours: result.expiresInHours, email: application.email, emailSent: Boolean(result.emailSent), emailError: result.emailError || null });
+      setNotice(result.emailSent ? `A new activation code was emailed to ${application.email}. The previous unused code no longer works.` : `A new activation code is ready, but the email did not send${result.emailError ? `: ${result.emailError}` : "."} Copy the code and send it to the operator.`);
       await load("applications");
     } catch (error) { setNotice(error instanceof Error ? error.message : "Could not issue activation code"); }
   };
@@ -2119,7 +2119,9 @@ function AdminPage() {
       {issuedActivation && <section className="activation-code-panel" aria-label="New one-time activation code">
         <div className="activation-code-copy">
           <strong>One-time activation code for {issuedActivation.name}</strong>
-          <span>Expires in {issuedActivation.expiresInHours} hours. Copy and send it to the operator; this code is shown only here.</span>
+          {issuedActivation.emailSent
+            ? <span>Expires in {issuedActivation.expiresInHours} hours. Emailed to {issuedActivation.email}. Copy it yourself only if she says the email did not arrive.</span>
+            : <span>Expires in {issuedActivation.expiresInHours} hours. Email not sent{issuedActivation.emailError ? ` (${issuedActivation.emailError})` : ""}. Copy the code and send it to {issuedActivation.email}; it is shown only here.</span>}
           <code>{issuedActivation.code}</code>
         </div>
         <div className="inline-actions">

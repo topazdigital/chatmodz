@@ -302,6 +302,31 @@ async function ensurePasswordResetTable() {
   `)
 }
 
+const MAX_TEAM_MESSAGE_CHARS = 2000
+const demoTeamMessages: any[] = []
+
+// Every operator has one private thread with their team lead. The recruiter who
+// recruited the operator sees it, and every administrator sees it too.
+async function ensureTeamMessageTable() {
+  await query(`
+    CREATE TABLE IF NOT EXISTS operator_team_messages (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      operator_id BIGINT UNSIGNED NOT NULL,
+      author_operator_id BIGINT UNSIGNED NULL,
+      author_role ENUM('operator', 'recruiter', 'admin') NOT NULL,
+      body VARCHAR(2000) NOT NULL,
+      read_by_operator_at TIMESTAMP NULL DEFAULT NULL,
+      read_by_staff_at TIMESTAMP NULL DEFAULT NULL,
+      created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+      PRIMARY KEY (id),
+      KEY team_messages_thread_idx (operator_id, id),
+      KEY team_messages_unread_idx (operator_id, author_role, read_by_staff_at),
+      CONSTRAINT team_messages_operator_fk FOREIGN KEY (operator_id) REFERENCES operators (id) ON DELETE CASCADE,
+      CONSTRAINT team_messages_author_fk FOREIGN KEY (author_operator_id) REFERENCES operators (id) ON DELETE SET NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `)
+}
+
 async function ensureAssessmentTables() {
   await query(`
     CREATE TABLE IF NOT EXISTS operator_assessments (
@@ -364,6 +389,7 @@ export async function initializeChatmodz() {
       await ensureBootstrapAdmin()
     }
     await ensureAssessmentTables()
+    await ensureTeamMessageTable()
     await ensurePasswordResetTable()
     await ensureConversationColumns()
     await ensureMessageColumns()
@@ -2132,6 +2158,243 @@ router.get("/earnings", requireChatmodzAuth, requireApprovedOperator, async (req
     })
   } catch (error) {
     if (!failConfiguration(res, error)) res.status(500).json({ error: "Earnings unavailable" })
+  }
+})
+
+function teamMessagePayload(row: any, viewerId: number) {
+  return {
+    id: Number(row.id),
+    body: String(row.body),
+    authorRole: String(row.author_role),
+    authorName: String(row.author_name || (row.author_role === "operator" ? "Operator" : "Chatmodz team")),
+    createdAt: row.created_at instanceof Date ? row.created_at.toISOString() : String(row.created_at || ""),
+    mine: Number(row.author_operator_id) === viewerId,
+  }
+}
+
+function demoThreadFor(operatorId: number) {
+  return demoTeamMessages
+    .filter((message) => Number(message.operator_id) === operatorId)
+    .sort((left, right) => Number(left.id) - Number(right.id))
+}
+
+router.get("/team-messages", requireChatmodzAuth, async (req, res) => {
+  const viewer = req.chatmodzOperator!
+  if (viewer.role !== "operator") {
+    if (isDemoMode()) {
+      const operators = viewer.role === "admin"
+        ? demoRecruiterOperators
+        : demoRecruiterOperators.filter((operator) => Number(operator.recruiter_id) === viewer.id)
+      return res.json({
+        threads: operators.map((operator) => {
+          const thread = demoThreadFor(Number(operator.id))
+          const last = thread[thread.length - 1]
+          return {
+            operatorId: Number(operator.id),
+            name: operator.full_name,
+            email: operator.email,
+            status: operator.status,
+            lastBody: last?.body || null,
+            lastAt: last?.created_at || null,
+            unread: thread.filter((message) => message.author_role === "operator" && !message.read_by_staff_at).length,
+          }
+        }),
+      })
+    }
+    try {
+      const rows = await query<any>(
+        `SELECT o.id AS operator_id, o.full_name, o.email, o.status,
+            (SELECT m.body FROM operator_team_messages m WHERE m.operator_id = o.id ORDER BY m.id DESC LIMIT 1) AS last_body,
+            (SELECT m.created_at FROM operator_team_messages m WHERE m.operator_id = o.id ORDER BY m.id DESC LIMIT 1) AS last_at,
+            (SELECT COUNT(*) FROM operator_team_messages m WHERE m.operator_id = o.id AND m.author_role = 'operator' AND m.read_by_staff_at IS NULL) AS unread
+         FROM operators o
+         WHERE o.role = 'operator' ${viewer.role === "recruiter" ? "AND o.recruiter_id = ?" : ""}
+         ORDER BY (last_at IS NULL), last_at DESC, o.full_name ASC`,
+        viewer.role === "recruiter" ? [viewer.id] : [],
+      )
+      res.json({
+        threads: rows.map((row) => ({
+          operatorId: Number(row.operator_id),
+          name: row.full_name,
+          email: row.email,
+          status: row.status,
+          lastBody: row.last_body || null,
+          lastAt: row.last_at || null,
+          unread: Number(row.unread || 0),
+        })),
+      })
+    } catch (error) {
+      if (!failConfiguration(res, error)) res.status(500).json({ error: "Team messages could not be loaded" })
+    }
+    return
+  }
+
+  if (isDemoMode()) {
+    const thread = demoThreadFor(viewer.id)
+    for (const message of thread) if (message.author_role !== "operator") message.read_by_operator_at = new Date().toISOString()
+    return res.json({
+      teamLeadName: viewer.recruiter_name || "Chatmodz team lead",
+      operatorName: viewer.full_name,
+      messages: thread.map((message) => teamMessagePayload(message, viewer.id)),
+    })
+  }
+  try {
+    const [teamLead] = await query<any>(
+      "SELECT r.full_name AS recruiter_name FROM operators o LEFT JOIN operators r ON r.id = o.recruiter_id WHERE o.id = ? LIMIT 1",
+      [viewer.id],
+    )
+    const rows = await query<any>(
+      `SELECT m.id, m.body, m.author_role, m.author_operator_id, m.created_at, a.full_name AS author_name
+       FROM operator_team_messages m
+       LEFT JOIN operators a ON a.id = m.author_operator_id
+       WHERE m.operator_id = ?
+       ORDER BY m.id ASC LIMIT 300`,
+      [viewer.id],
+    )
+    await query(
+      "UPDATE operator_team_messages SET read_by_operator_at = NOW() WHERE operator_id = ? AND author_role <> 'operator' AND read_by_operator_at IS NULL",
+      [viewer.id],
+    )
+    res.json({
+      teamLeadName: teamLead?.recruiter_name || "Chatmodz team lead",
+      operatorName: viewer.full_name,
+      messages: rows.map((row) => teamMessagePayload(row, viewer.id)),
+    })
+  } catch (error) {
+    if (!failConfiguration(res, error)) res.status(500).json({ error: "Team messages could not be loaded" })
+  }
+})
+
+router.post("/team-messages", requireChatmodzAuth, requireChatmodzOperator, async (req, res) => {
+  const viewer = req.chatmodzOperator!
+  const body = String(req.body?.body || "").trim()
+  if (body.length < 2) return res.status(400).json({ error: "Write your message first" })
+  if (body.length > MAX_TEAM_MESSAGE_CHARS) return res.status(400).json({ error: `Keep the message under ${MAX_TEAM_MESSAGE_CHARS} characters` })
+  if (isDemoMode()) {
+    const message = {
+      id: demoTeamMessages.length + 1,
+      operator_id: viewer.id,
+      author_operator_id: viewer.id,
+      author_role: "operator",
+      author_name: viewer.full_name,
+      body,
+      read_by_operator_at: new Date().toISOString(),
+      read_by_staff_at: null,
+      created_at: new Date().toISOString(),
+    }
+    demoTeamMessages.push(message)
+    return res.status(201).json({ message: teamMessagePayload(message, viewer.id) })
+  }
+  try {
+    const result: any = await query(
+      "INSERT INTO operator_team_messages (operator_id, author_operator_id, author_role, body) VALUES (?, ?, 'operator', ?)",
+      [viewer.id, viewer.id, body],
+    )
+    await query(
+      "INSERT INTO audit_log (actor_operator_id, action, entity_type, entity_id, metadata_json) VALUES (?, 'send_team_message', 'operator', ?, ?)",
+      [viewer.id, viewer.id, JSON.stringify({ messageId: result.insertId })],
+    )
+    const rows = await query<any>(
+      "SELECT m.id, m.body, m.author_role, m.author_operator_id, m.created_at, a.full_name AS author_name FROM operator_team_messages m LEFT JOIN operators a ON a.id = m.author_operator_id WHERE m.id = ? LIMIT 1",
+      [result.insertId],
+    )
+    res.status(201).json({ message: teamMessagePayload(rows[0], viewer.id) })
+  } catch (error) {
+    if (!failConfiguration(res, error)) res.status(500).json({ error: "Your message could not be sent" })
+  }
+})
+
+async function mayReadTeamThread(viewer: Operator, operatorId: number) {
+  if (viewer.role === "admin") return true
+  if (viewer.role !== "recruiter") return false
+  const owned = await query<any>("SELECT id FROM operators WHERE id = ? AND role = 'operator' AND recruiter_id = ? LIMIT 1", [operatorId, viewer.id])
+  return Boolean(owned[0])
+}
+
+router.get("/team-messages/:operatorId", requireChatmodzAuth, requireChatmodzRecruiter, async (req, res) => {
+  const viewer = req.chatmodzOperator!
+  const operatorId = Number(req.params.operatorId)
+  if (!operatorId) return res.status(400).json({ error: "Choose an operator" })
+  if (isDemoMode()) {
+    const target = demoRecruiterOperators.find((operator) => Number(operator.id) === operatorId)
+    if (!target || (viewer.role === "recruiter" && Number(target.recruiter_id) !== viewer.id)) {
+      return res.status(404).json({ error: "Operator not found in your team" })
+    }
+    const thread = demoThreadFor(operatorId)
+    for (const message of thread) if (message.author_role === "operator") message.read_by_staff_at = new Date().toISOString()
+    return res.json({ operator: { id: operatorId, name: target.full_name, email: target.email }, messages: thread.map((message) => teamMessagePayload(message, viewer.id)) })
+  }
+  if (!(await mayReadTeamThread(viewer, operatorId))) return res.status(404).json({ error: "Operator not found in your team" })
+  try {
+    const [target] = await query<any>(
+      "SELECT o.id, o.full_name, o.email, r.full_name AS recruiter_name FROM operators o LEFT JOIN operators r ON r.id = o.recruiter_id WHERE o.id = ? AND o.role = 'operator' LIMIT 1",
+      [operatorId],
+    )
+    if (!target) return res.status(404).json({ error: "Operator not found in your team" })
+    const rows = await query<any>(
+      `SELECT m.id, m.body, m.author_role, m.author_operator_id, m.created_at, a.full_name AS author_name
+       FROM operator_team_messages m
+       LEFT JOIN operators a ON a.id = m.author_operator_id
+       WHERE m.operator_id = ?
+       ORDER BY m.id ASC LIMIT 300`,
+      [operatorId],
+    )
+    await query(
+      "UPDATE operator_team_messages SET read_by_staff_at = NOW() WHERE operator_id = ? AND author_role = 'operator' AND read_by_staff_at IS NULL",
+      [operatorId],
+    )
+    res.json({
+      operator: { id: Number(target.id), name: target.full_name, email: target.email, teamLeadName: target.recruiter_name || null },
+      messages: rows.map((row) => teamMessagePayload(row, viewer.id)),
+    })
+  } catch (error) {
+    if (!failConfiguration(res, error)) res.status(500).json({ error: "Team messages could not be loaded" })
+  }
+})
+
+router.post("/team-messages/:operatorId", requireChatmodzAuth, requireChatmodzRecruiter, async (req, res) => {
+  const viewer = req.chatmodzOperator!
+  const operatorId = Number(req.params.operatorId)
+  const body = String(req.body?.body || "").trim()
+  if (!operatorId) return res.status(400).json({ error: "Choose an operator" })
+  if (body.length < 2) return res.status(400).json({ error: "Write your reply first" })
+  if (body.length > MAX_TEAM_MESSAGE_CHARS) return res.status(400).json({ error: `Keep the reply under ${MAX_TEAM_MESSAGE_CHARS} characters` })
+  if (isDemoMode()) {
+    const target = demoRecruiterOperators.find((operator) => Number(operator.id) === operatorId)
+    if (!target || (viewer.role === "recruiter" && Number(target.recruiter_id) !== viewer.id)) {
+      return res.status(404).json({ error: "Operator not found in your team" })
+    }
+    const message = {
+      id: demoTeamMessages.length + 1,
+      operator_id: operatorId,
+      author_operator_id: viewer.id,
+      author_role: viewer.role,
+      author_name: viewer.full_name,
+      body,
+      read_by_operator_at: null,
+      read_by_staff_at: new Date().toISOString(),
+      created_at: new Date().toISOString(),
+    }
+    demoTeamMessages.push(message)
+    return res.status(201).json({ message: teamMessagePayload(message, viewer.id) })
+  }
+  if (!(await mayReadTeamThread(viewer, operatorId))) return res.status(404).json({ error: "Operator not found in your team" })
+  try {
+    const result: any = await query(
+      "INSERT INTO operator_team_messages (operator_id, author_operator_id, author_role, body, read_by_staff_at) VALUES (?, ?, ?, ?, NOW())",
+      [operatorId, viewer.id, viewer.role, body],
+    )
+    await query(
+      "INSERT INTO audit_log (actor_operator_id, action, entity_type, entity_id, metadata_json) VALUES (?, 'reply_team_message', 'operator', ?, ?)",
+      [viewer.id, operatorId, JSON.stringify({ messageId: result.insertId })],
+    )
+    const rows = await query<any>(
+      "SELECT m.id, m.body, m.author_role, m.author_operator_id, m.created_at, a.full_name AS author_name FROM operator_team_messages m LEFT JOIN operators a ON a.id = m.author_operator_id WHERE m.id = ? LIMIT 1",
+      [result.insertId],
+    )
+    res.status(201).json({ message: teamMessagePayload(rows[0], viewer.id) })
+  } catch (error) {
+    if (!failConfiguration(res, error)) res.status(500).json({ error: "Your reply could not be sent" })
   }
 })
 

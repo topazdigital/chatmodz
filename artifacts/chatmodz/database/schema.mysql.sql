@@ -235,6 +235,25 @@ CREATE TABLE IF NOT EXISTS messages (
   CONSTRAINT messages_operator_fk FOREIGN KEY (sent_by_operator_id) REFERENCES operators (id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- One private thread per operator with their team lead (the recruiter who
+-- recruited them) and every administrator. The API also creates this table on
+-- start, so a deploy needs no manual database step.
+CREATE TABLE IF NOT EXISTS operator_team_messages (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  operator_id BIGINT UNSIGNED NOT NULL,
+  author_operator_id BIGINT UNSIGNED NULL,
+  author_role ENUM('operator', 'recruiter', 'admin') NOT NULL,
+  body VARCHAR(2000) NOT NULL,
+  read_by_operator_at TIMESTAMP NULL DEFAULT NULL,
+  read_by_staff_at TIMESTAMP NULL DEFAULT NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (id),
+  KEY team_messages_thread_idx (operator_id, id),
+  KEY team_messages_unread_idx (operator_id, author_role, read_by_staff_at),
+  CONSTRAINT team_messages_operator_fk FOREIGN KEY (operator_id) REFERENCES operators (id) ON DELETE CASCADE,
+  CONSTRAINT team_messages_author_fk FOREIGN KEY (author_operator_id) REFERENCES operators (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS operator_earnings (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   message_id BIGINT UNSIGNED NOT NULL,

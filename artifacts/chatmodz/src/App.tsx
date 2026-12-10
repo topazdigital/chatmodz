@@ -731,6 +731,7 @@ const navItems = [
   { href: "/", label: "Queue", icon: Inbox, roles: ["operator", "admin"] },
   { href: "/training", label: "Operator training", icon: ClipboardCheck, roles: ["operator"] },
   { href: "/earnings", label: "Earnings", icon: DollarSign, roles: ["operator", "admin"] },
+  { href: "/messages", label: "Team messages", icon: MessageSquare, roles: ["operator", "recruiter", "admin"] },
   { href: "/reports", label: "Reports", icon: BarChart3, roles: ["admin"] },
   { href: "/recruiter", label: "Recruiter desk", icon: UsersRound, roles: ["recruiter", "admin"] },
   { href: "/reviews", label: "Operator tests", icon: ClipboardCheck, roles: ["recruiter", "admin"] },
@@ -1451,6 +1452,147 @@ function ConversationPage({ inline = false, embeddedKey = "" }: { inline?: boole
     </div><Toast message={notice} />
    </div>;
   return inline ? content : <Shell>{content}</Shell>;
+}
+
+type TeamMessage = { id: number; body: string; authorRole: string; authorName: string; createdAt: string; mine: boolean };
+type TeamThread = { operatorId: number; name: string; email: string; status: string; lastBody: string | null; lastAt: string | null; unread: number };
+
+function teamRoleLabel(role: string) {
+  return role === "admin" ? "Administrator" : role === "recruiter" ? "Team lead" : "Operator";
+}
+
+// Operators write to their team lead. The recruiter who recruited them reads
+// it, every administrator reads it, and both can reply in the same thread.
+function MessagesPage() {
+  const { token, user } = useSession();
+  const isOperator = user?.role === "operator";
+  const [messages, setMessages] = useState<TeamMessage[]>([]);
+  const [threads, setThreads] = useState<TeamThread[]>([]);
+  const [leadName, setLeadName] = useState("");
+  const [selectedOperator, setSelectedOperator] = useState(0);
+  const [draft, setDraft] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState("");
+  const messagesEnd = useRef<HTMLDivElement>(null);
+
+  const loadThreads = useCallback(async () => {
+    if (!token || isOperator) return;
+    const response = await authFetch(token, "/api/chatmodz/team-messages");
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) { setNotice(data.error || "Team messages could not be loaded"); return; }
+    const list: TeamThread[] = data.threads || [];
+    setThreads(list);
+    setSelectedOperator((current) => list.some((thread) => thread.operatorId === current) ? current : list[0]?.operatorId || 0);
+  }, [token, isOperator]);
+
+  const loadOperatorThread = useCallback(async () => {
+    if (!token || !isOperator) return;
+    const response = await authFetch(token, "/api/chatmodz/team-messages");
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) { setNotice(data.error || "Team messages could not be loaded"); return; }
+    setLeadName(data.teamLeadName || "your team lead");
+    setMessages(data.messages || []);
+  }, [token, isOperator]);
+
+  const loadStaffThread = useCallback(async (operatorId: number) => {
+    if (!token || !operatorId) { setMessages([]); return; }
+    const response = await authFetch(token, `/api/chatmodz/team-messages/${operatorId}`);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) { setNotice(data.error || "Team messages could not be loaded"); return; }
+    setMessages(data.messages || []);
+  }, [token]);
+
+  useEffect(() => {
+    setLoading(true);
+    const run = isOperator ? loadOperatorThread() : loadThreads();
+    run.finally(() => setLoading(false));
+  }, [isOperator, loadOperatorThread, loadThreads]);
+
+  useEffect(() => {
+    if (isOperator || !selectedOperator) return;
+    void loadStaffThread(selectedOperator).then(() => loadThreads());
+  }, [isOperator, selectedOperator, loadStaffThread, loadThreads]);
+
+  useEffect(() => {
+    if (!token) return;
+    const timer = window.setInterval(() => {
+      if (isOperator) void loadOperatorThread();
+      else { void loadThreads(); if (selectedOperator) void loadStaffThread(selectedOperator); }
+    }, 20000);
+    return () => window.clearInterval(timer);
+  }, [token, isOperator, loadOperatorThread, loadThreads, loadStaffThread, selectedOperator]);
+
+  useEffect(() => { if (messagesEnd.current) messagesEnd.current.scrollTop = messagesEnd.current.scrollHeight; }, [messages.length]);
+
+  const send = async () => {
+    const body = draft.trim();
+    if (!token || body.length < 2) return;
+    setSending(true);
+    try {
+      const url = isOperator ? "/api/chatmodz/team-messages" : `/api/chatmodz/team-messages/${selectedOperator}`;
+      const response = await authFetch(token, url, { method: "POST", body: JSON.stringify({ body }) });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Your message could not be sent");
+      setMessages((current) => [...current, data.message]);
+      setDraft("");
+      setNotice(isOperator ? "Message sent to your team lead and the administrator" : "Reply sent to the operator");
+      window.setTimeout(() => setNotice(""), 2400);
+      if (!isOperator) await loadThreads();
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Your message could not be sent");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const selectedThread = threads.find((thread) => thread.operatorId === selectedOperator);
+  const threadView = <section className="panel team-panel">
+    <div className="team-head">
+      <div>
+        <div className="panel-title">{isOperator ? `Your team lead: ${leadName || "loading…"}` : selectedThread ? selectedThread.name : "Choose an operator"}</div>
+        <div className="panel-kicker">{isOperator ? "Your recruiter and the administrator read this thread" : selectedThread ? `${selectedThread.email} · ${selectedThread.status}` : "Pick a name on the left to read the thread"}</div>
+      </div>
+      <StatusPill type="active">Private</StatusPill>
+    </div>
+    <div className="team-thread" ref={messagesEnd}>
+      {loading ? <div className="empty-state"><RefreshCw className="spin" size={22} /><strong>Loading messages</strong></div>
+        : messages.length ? messages.map((message) => <div key={message.id} className={`team-message ${message.authorRole === "operator" ? "from-operator" : "from-team"}`}>
+          <div className="team-message-meta"><strong>{message.authorName}</strong><span>{teamRoleLabel(message.authorRole)} · {new Date(message.createdAt).toLocaleString()}</span></div>
+          <p>{message.body}</p>
+        </div>) : <div className="empty-state team-empty"><MessageSquare size={26} /><strong>{isOperator ? "No messages yet" : "This thread is empty"}</strong><span>{isOperator ? "Ask about your shifts, replies, pay, or a chat that worried you. Your team lead replies here." : "Send a message to start the thread with this operator."}</span></div>}
+    </div>
+    <div className="team-composer">
+      <textarea className="form-field" value={draft} onChange={(event) => setDraft(event.target.value)} maxLength={2000} rows={3} placeholder={isOperator ? "Write to your team lead…" : "Write your reply…"} aria-label={isOperator ? "Message your team lead" : "Reply to operator"} onKeyDown={(event) => { if (event.key === "Enter" && !event.shiftKey) { event.preventDefault(); void send(); } }} disabled={sending || (!isOperator && !selectedOperator)} />
+      <div className="team-composer-row"><span className="tiny-text">{draft.length}/2000 · Replies normally arrive within 1 working day</span><button className="button primary compact" onClick={send} disabled={sending || draft.trim().length < 2 || (!isOperator && !selectedOperator)}><Send size={13} /> {sending ? "Sending…" : "Send message"}</button></div>
+    </div>
+  </section>;
+
+  return <Shell><div className="page messages-page">
+    <div className="page-head">
+      <div><div className="eyebrow">Workspace / support</div><h1 className="page-title">Team messages</h1><p className="page-subtitle">{isOperator ? "Write to the team lead who hired you. Every administrator can read it too, so you always get an answer." : "Operators in your team write here. Reply in the same thread."}</p></div>
+      <button className="button ghost compact" onClick={() => { setLoading(true); void (isOperator ? loadOperatorThread() : loadThreads()).finally(() => setLoading(false)); }}><RefreshCw size={13} /> Refresh</button>
+    </div>
+    {isOperator ? <>
+      <section className="team-intro">
+        <div className="team-intro-item"><span className="team-intro-icon"><UsersRound size={16} /></span><div><strong>Who is my team lead?</strong><span>{leadName || "The recruiter who hired you"}. They check on your work and answer your questions.</span></div></div>
+        <div className="team-intro-item"><span className="team-intro-icon"><ShieldCheck size={16} /></span><div><strong>Who reads my message?</strong><span>Your team lead and the Chatmodz administrator. Nobody else.</span></div></div>
+        <div className="team-intro-item"><span className="team-intro-icon"><Clock3 size={16} /></span><div><strong>When do I get a reply?</strong><span>Normally within 1 working day. The answer appears in this thread.</span></div></div>
+      </section>
+      {threadView}
+    </> : <div className="team-layout">
+      <section className="panel team-thread-list">
+        <div className="panel-head"><div><div className="panel-title">Operator threads</div><div className="panel-kicker">Your team only</div></div><span className="panel-count">{threads.length}</span></div>
+        <div className="team-thread-rows">{threads.length ? threads.map((thread) => <button key={thread.operatorId} className={`team-thread-row ${thread.operatorId === selectedOperator ? "selected" : ""}`} onClick={() => setSelectedOperator(thread.operatorId)}>
+          <Avatar name={thread.name} size={30} />
+          <div className="team-thread-copy"><strong>{thread.name}</strong><small>{thread.lastBody || "No messages yet"}</small></div>
+          {thread.unread > 0 && <span className="team-unread">{thread.unread}</span>}
+        </button>) : <div className="empty-state"><UsersRound size={24} /><strong>No operators in your team</strong><span>Recruited operators appear here.</span></div>}</div>
+      </section>
+      {threadView}
+    </div>}
+    <Toast message={notice} />
+  </div></Shell>;
 }
 
 function ReportsPage() {
@@ -2240,7 +2382,8 @@ function AuthenticatedRouter() {
   if (!user) return <Switch><Route path="/login" component={LoginPage} /><Route path="/activate" component={ActivationPage} /><Route path="/forgot-password" component={ForgotPasswordPage} /><Route path="/reset-password" component={ResetPasswordPage} /><Route path="/privacy" component={PrivacyPage} /><Route path="/apply" component={ApplyPage} /><Route path="/welcome" component={LandingPage} /><Route component={LandingPage} /></Switch>;
   if (user.role === "operator" && (user.status !== "active" || user.assessmentStatus !== "approved")) return <ErrorBoundary resetKey={location}><TrainingPage /></ErrorBoundary>;
   if (user.role === "operator" && location === "/training") return <QueuePage />;
-  return <ErrorBoundary resetKey={location}><Switch><Route path="/" component={HomePage} /><Route path="/welcome" component={HomePage} /><Route path="/earnings" component={EarningsPage} /><Route path="/conversation/:id" component={ConversationRoute} /><Route path="/reports" component={ReportsPage} /><Route path="/recruiter" component={RecruiterPage} /><Route path="/reviews" component={OperatorReviewsPage} /><Route path="/admin" component={AdminPage} /><Route path="/settings" component={SettingsPage} /><Route path="/login" component={LoginPage} /><Route path="/activate" component={ActivationPage} /><Route path="/forgot-password" component={ForgotPasswordPage} /><Route path="/reset-password" component={ResetPasswordPage} /><Route path="/privacy" component={PrivacyPage} /><Route path="/apply" component={ApplyPage} /><Route component={NotFound} /></Switch></ErrorBoundary>;
+  return <ErrorBoundary resetKey={location}><Switch><Route path="/" component={HomePage} /><Route path="/welcome" component={HomePage} />          <Route path="/earnings" component={EarningsPage} />
+          <Route path="/messages" component={MessagesPage} /><Route path="/conversation/:id" component={ConversationRoute} /><Route path="/reports" component={ReportsPage} /><Route path="/recruiter" component={RecruiterPage} /><Route path="/reviews" component={OperatorReviewsPage} /><Route path="/admin" component={AdminPage} /><Route path="/settings" component={SettingsPage} /><Route path="/login" component={LoginPage} /><Route path="/activate" component={ActivationPage} /><Route path="/forgot-password" component={ForgotPasswordPage} /><Route path="/reset-password" component={ResetPasswordPage} /><Route path="/privacy" component={PrivacyPage} /><Route path="/apply" component={ApplyPage} /><Route component={NotFound} /></Switch></ErrorBoundary>;
 }
 
 function App() {

@@ -21,22 +21,34 @@ const DOMAIN_PATTERN = new RegExp(`\\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.
 // @handle anywhere in a sentence
 const HANDLE_PATTERN = /(^|[\s.,;:!?(\[{<"'«“])@([A-Za-z0-9_][A-Za-z0-9_.]{1,30})/g
 
-// "my telegram is jane_doe", "insta: jane254", "WhatsApp number 0712..."
 const STOP_WORDS = "is|was|and|the|to|my|me|you|your|it|of|on|in|at|for|not|no|now|so|but|with|please|here|there|as|by|be|do|did|if|we|our|they|them|he|she|his|her|this|that|any|all|very|too|good|fine|ok|okay"
+const PLATFORMS =
+  "whats?app|telegram|insta(?:gram)?|ig|snap(?:chat)?|tiktok|tt|facebook|fb|messenger|skype|viber|signal|discord|kik|twitter|linkedin|onlyfans|tumblr|badoo|tinder|bumble|wechat|imo|zoom"
+
+// "my telegram is jane_doe", "insta: jane254", "WhatsApp number 0712..."
 const SOCIAL_PATTERN = new RegExp(
-  `\\b(whats?app|telegram|insta(?:gram)?|ig|snap(?:chat)?|tiktok|tt|facebook|fb|messenger|skype|viber|signal|discord|kik|twitter|linkedin|onlyfans|tumblr|badoo|tinder|bumble|wechat|imo|zoom)\\b\\s*(?:is|:|=|-|–|number|no\\.?|handle|username|user ?name|user|id|account|name|page)\\s*@?((?!(?:${STOP_WORDS})\\b)[A-Za-z0-9_][A-Za-z0-9_.\\-]{1,40})`,
+  `\\b(${PLATFORMS})\\b\\s*(?:is|:|=|-|–|number|no\\.?|handle|username|user ?name|user|id|account|name|page)\\s*@?((?!(?:${STOP_WORDS})\\b)[A-Za-z0-9_][A-Za-z0-9_.\\-]{1,40})`,
   "gi",
 )
 
 // A platform name directly followed by a handle that carries a digit: "snap jane254"
-const SOCIAL_HANDLE_PATTERN = new RegExp(
-  `\\b(whats?app|telegram|insta(?:gram)?|ig|snap(?:chat)?|tiktok|tt|facebook|fb|messenger|skype|viber|signal|discord|kik|twitter|linkedin|onlyfans|tumblr|badoo|tinder|bumble|wechat|imo|zoom)\\b\\s*@?([A-Za-z_][A-Za-z0-9_.\\-]*\\d[A-Za-z0-9_.\\-]*)`,
-  "gi",
-)
+const SOCIAL_HANDLE_PATTERN = new RegExp(`\\b(${PLATFORMS})\\b\\s*@?([A-Za-z_][A-Za-z0-9_.\\-]*\\d[A-Za-z0-9_.\\-]*)`, "gi")
 
-// Street addresses and PO boxes
+// Street addresses and PO boxes with a house number
 const ADDRESS_PATTERN =
   /\b(?:p\.?\s?o\.?\s+box\s*\d+|\d{1,5}[a-z]?(?:\s+[A-Za-z][A-Za-z.'-]*){1,4}\s+(?:street|st|road|rd|avenue|ave|lane|ln|drive|dr|close|court|ct|place|pl|way|estate|apartment|apt|flat|floor|block|building|bldg)\b\.?)/gi
+
+// Address parts without a house number: "Country kenya. City Nairobi. Street kawangware"
+const PLACE_WORD = "street|st\\.?|road|rd\\.?|avenue|ave\\.?|lane|drive|city|town|village|country|county|estate|building|apartment|apt|floor|house|plot|district|sub-?county|residence|address|location|postal|zip"
+const PLACE_WORD_PATTERN = new RegExp(`\\b(${PLACE_WORD})\\b\\s*[:\\-–=]?\\s*([A-Za-z][A-Za-z'’\\-]*(?:\\s+[A-Za-z][A-Za-z'’\\-]*){0,4})`, "gi")
+const PLACE_WORD_COUNT = new RegExp(`\\b(?:${PLACE_WORD})\\b`, "gi")
+
+// "Official name Lydia kwamboka ogendi", "full name is ...", "my real name ..."
+const NAME_PATTERN =
+  /\b(?:official|real|full|my)\s+name\s*(?:is|:|-|–)?\s*([A-Za-z][A-Za-z'’-]+(?:\s+[A-Za-z][A-Za-z'’-]+){0,3})/gi
+
+// "I'm Lydia ogendi, 35 years old" - a self-introduction before a comma, "and" or a number
+const SELF_NAME_PATTERN = /\bI(?:'m|’m| am)\s+([A-Z][a-z]+(?:\s+[A-Za-z][a-z]+){1,2})(?=\s*[,.]|\s+and\b|\s+\d)/g
 
 // Digits, or words for digits, in any spacing: +254 712 345 678, 0712-345-678,
 // "zero seven one two three four five six" and mixed forms.
@@ -56,9 +68,9 @@ function isPrivateNumber(value: string) {
   return countNumberDigits(value) >= 7
 }
 
-export function maskPrivateDetails(value: string): string {
-  if (!value) return value
-  let text = String(value)
+// Contact details and addresses: hidden always, and refused in operator replies.
+function maskContacts(value: string): string {
+  let text = value
   text = text.replace(EMAIL_PATTERN, MASK)
   text = text.replace(URL_PATTERN, MASK)
   text = text.replace(DOMAIN_PATTERN, MASK)
@@ -74,7 +86,24 @@ export function maskPrivateDetails(value: string): string {
   return text
 }
 
+// Places and real names: hidden in the operator view only.
+function maskPlacesAndNames(value: string): string {
+  let text = value
+  const placeWords = text.match(PLACE_WORD_COUNT) || []
+  if (placeWords.length >= 2) {
+    text = text.replace(PLACE_WORD_PATTERN, (_match, word) => `${word} ${MASK}`)
+  }
+  text = text.replace(NAME_PATTERN, (_match) => `name ${MASK}`)
+  text = text.replace(SELF_NAME_PATTERN, (_match) => `I am ${MASK}`)
+  return text
+}
+
+export function maskPrivateDetails(value: string): string {
+  if (!value) return value
+  return maskPlacesAndNames(maskContacts(String(value)))
+}
+
 export function containsPrivateDetails(value: string): boolean {
   if (!value) return false
-  return maskPrivateDetails(value) !== value
+  return maskContacts(String(value)) !== value
 }

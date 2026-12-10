@@ -1,3 +1,16 @@
-<svg width="180" height="180" viewBox="0 0 180 180" fill="none" xmlns="http://www.w3.org/2000/svg">
-<rect width="180" height="180" rx="36" fill="#FF3C00"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" width="180" height="180" role="img" aria-label="Chatmodz">
+  <defs>
+    <linearGradient id="cmz-bg" x1="0" y1="0" x2="180" y2="180" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF2D8A"/>
+      <stop offset="0.55" stop-color="#E6007E"/>
+      <stop offset="1" stop-color="#7B3FC4"/>
+    </linearGradient>
+  </defs>
+  <rect width="180" height="180" rx="42" fill="url(#cmz-bg)"/>
+  <rect x="36" y="38" width="108" height="80" rx="26" fill="#fff"/>
+  <path d="M58 106h26l-26 34z" fill="#fff"/>
+  <circle cx="68" cy="78" r="9" fill="#FF2D8A"/>
+  <circle cx="93" cy="78" r="9" fill="#B5249B"/>
+  <circle cx="118" cy="78" r="9" fill="#7B3FC4"/>
+  <circle cx="139" cy="138" r="22" fill="#43A047" stroke="#fff" stroke-width="9"/>
 </svg>

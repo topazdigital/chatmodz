@@ -2573,3 +2573,19 @@ body { color: var(--ink); }
 
 /* Pay and levels: one full-width column so each table has room. */
 .compensation-grid { grid-template-columns: minmax(0, 1fr); }
+
+/* Logo mark: the favicon chat bubble sits before the wordmark everywhere. */
+.brand-dot {
+  display: block;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: transparent;
+  transform: none;
+  box-shadow: 0 6px 14px rgba(230, 0, 126, .28);
+}
+.brand-dot:after { content: none; }
+.sidebar .brand-dot { box-shadow: 0 4px 12px rgba(0, 0, 0, .32); }
+@media (max-width: 560px) {
+  .brand-dot { width: 22px; height: 22px; }
+}

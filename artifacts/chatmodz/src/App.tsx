@@ -388,7 +388,7 @@ function Avatar({ photo, name, size = 36, shape = "circle" }: { photo?: string; 
 }
 
 function Logo() {
-  return <Link href="/" className="brand-mark"><span className="brand-dot" /><span>chatmodz</span></Link>;
+  return <Link href="/" className="brand-mark"><img className="brand-dot" src="/favicon.svg" alt="" width={26} height={26} /><span>chatmodz</span></Link>;
 }
 
 function StatusPill({ children, type }: { children: ReactNode; type: string }) {

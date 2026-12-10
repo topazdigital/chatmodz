@@ -186,7 +186,10 @@ export function applicationReceivedEmail(fullName: string, appUrl: string) {
   const paragraphs = [
     `Hello ${fullName},`,
     "We received your application to work as a Chatmodz operator. Our operations team will read your details.",
-    "If your experience fits the next training group, we will email you a one-time activation code. You will use it to create your password.",
+    "What happens next: a recruiter reads your application and replies within 2 working days. If your experience fits the next training group, we email you a one-time activation code.",
+    "You will use the code to create your password. Then you open the training page.",
+    "Training has four steps: read the safety rules, take a 60-second typing test at 40 words per minute or faster, answer 5 safety questions, and write 3 practice replies. A recruiter or administrator checks your practice replies within 1 working day.",
+    "You need a laptop or desktop computer. Phones and tablets cannot be used, and a phone session is blocked.",
     "You do not need to do anything right now.",
   ]
   return {
@@ -203,6 +206,8 @@ export function applicationApprovedEmail(fullName: string, code: string, hours: 
     "Your application is approved. You can now set your operator password.",
     `Use this one-time activation code within ${hours} hours. The code stops working after that.`,
     "Open the activation page, paste the code, and choose a password of at least 10 characters. After that you sign in with your email and the password you chose.",
+    "Training comes next. You will read the operator rules, take a typing test (40 words per minute or faster), answer 5 safety questions, and write 3 practice replies. A recruiter or administrator reviews your practice replies within 1 working day and emails you the result.",
+    "Use a laptop or desktop computer. Phones and tablets cannot be used, and a phone session is blocked.",
     "The code is private. Do not share it.",
   ]
   return {
@@ -218,6 +223,7 @@ export function activationCodeIssuedEmail(fullName: string, code: string, hours:
     `Hello ${fullName},`,
     "Here is a new activation code for your Chatmodz operator account. Any earlier code no longer works.",
     `Use this code within ${hours} hours and choose a password of at least 10 characters.`,
+    "You must use a laptop or desktop computer. Phones and tablets cannot be used, and a phone session is blocked.",
     "The code is private. Do not share it.",
   ]
   return {
@@ -232,7 +238,8 @@ export function applicationRejectedEmail(fullName: string, appUrl: string) {
     `Hello ${fullName},`,
     "Thank you for applying to Chatmodz. We are not moving your application forward at this time.",
     "This is not a judgment of your skills. We have a small number of training places and many applications.",
-    "You are welcome to apply again later when you have more conversation or support experience.",
+    "What you can do: apply again in 3 months, or apply now if you gain 6 months of customer support, community moderation, or live chat experience.",
+    "Write to us on the reply address if you want one short reason for this decision. We reply within 5 working days.",
   ]
   return {
     subject: "About your Chatmodz application",
@@ -246,7 +253,10 @@ export function trainingApprovedEmail(fullName: string, appUrl: string) {
   const paragraphs = [
     `Hello ${fullName},`,
     "Your training is approved. Live conversations are now open on your account.",
-    "Sign in to see the operator queue. Keep each reply original, at least 75 characters, and inside the rules you accepted.",
+    "Sign in on a laptop or desktop computer. Phones and tablets cannot be used, and a phone session is blocked.",
+    "Work the queue: open a chat, lock it to you, write a fresh reply of at least 75 characters, and reply within 25 minutes. Keep every reply inside the rules you accepted.",
+    "Earnings show in your account. Payments are processed monthly on the 10th.",
+    "Stars (***) in a message replace a phone number, email address, link, or handle. Photos that may show contact details stay blocked. You can click Reveal photo, but only photos that are safe for you will open.",
   ]
   return {
     subject: "Your Chatmodz operator access is live",

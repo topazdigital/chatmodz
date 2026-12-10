@@ -399,6 +399,46 @@ function Toast({ message }: { message: string }) {
   return message ? <div className="toast-note" role="status">{message}</div> : null;
 }
 
+const PHONE_DEVICE = /Android|iPhone|iPod|iPad|Tablet|Mobile|Silk|Kindle|PlayBook|Opera Mini|IEMobile/i;
+
+// Operator work needs a real keyboard and a large screen. A phone or tablet is
+// detected and blocked, so no one tries to work the queue on a small device.
+function usePhoneOrTablet() {
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => {
+    const check = () => {
+      const agent = navigator.userAgent || "";
+      const coarse = window.matchMedia?.("(pointer: coarse)").matches ?? false;
+      const small = window.matchMedia?.("(max-width: 900px)").matches ?? false;
+      setBlocked(PHONE_DEVICE.test(agent) || (coarse && small));
+    };
+    check();
+    window.addEventListener("resize", check);
+    window.addEventListener("orientationchange", check);
+    return () => {
+      window.removeEventListener("resize", check);
+      window.removeEventListener("orientationchange", check);
+    };
+  }, []);
+  return blocked;
+}
+
+function LaptopOnlyScreen() {
+  return <div className="auth-page laptop-gate"><div className="auth-card">
+    <Logo />
+    <div className="eyebrow">Device check</div>
+    <h1>A laptop is required.</h1>
+    <p>Chatmodz operator work cannot run on a phone or tablet. This device is blocked.</p>
+    <div className="laptop-gate-list">
+      <span><ShieldCheck size={15} /> The queue, replies, and training need a full keyboard.</span>
+      <span><ShieldCheck size={15} /> A phone or tablet session is detected and stopped.</span>
+      <span><ShieldCheck size={15} /> Open chatmodz.com on a laptop or desktop computer to continue.</span>
+    </div>
+    <p className="tiny-text">Already on a laptop? Use a normal window, not a phone emulator, and reload this page.</p>
+    <a className="button primary" href="/privacy">Read the privacy notice</a>
+  </div></div>;
+}
+
 function LandingPage() {
   return <div className="landing-page">
     <header className="landing-nav">
@@ -417,6 +457,7 @@ function LandingPage() {
         <h1>Good conversations start with <em>good operators.</em></h1>
         <p>We give our chat operators a focused place to listen, respond naturally, and keep conversations moving — without the noise of a dozen browser tabs.</p>
         <div className="landing-actions"><Link href="/login" className="button amber">Enter the operator desk <ChevronRight size={15} /></Link><span className="landing-note"><ShieldCheck size={14} /> Secure access for approved operators</span></div>
+        <p className="landing-device-note"><ClipboardCheck size={14} /> A laptop or desktop computer is required. You cannot use a phone or tablet. A phone session is detected and blocked.</p>
       </section>
       <section className="landing-statement" id="approach">
         <div><div className="eyebrow">The work behind the conversation</div><h2>Listen well. Reply naturally. Keep it moving.</h2></div>
@@ -654,6 +695,7 @@ function PrivacyPage() {
     <p>We keep application records while your account is open. An operator can ask us to delete an unactivated application. Accounts with work history are kept for payment and safety records.</p>
     <p>You can ask for a copy of your details or ask for a correction. Use the contact address that is on your application reply email.</p>
     <p>This site uses a session token in your browser to keep you signed in. We do not set advertising cookies.</p>
+    <p>Operator work needs a laptop or desktop computer. A phone or tablet session is detected and blocked. The device check runs in your browser and does not send your device details to us.</p>
     <div className="auth-links"><Link href="/" className="auth-back"><ChevronLeft size={14} /> Back to Chatmodz</Link><Link href="/apply" className="auth-back">Apply to operate</Link></div>
   </div></div>;
 }
@@ -682,7 +724,7 @@ function ApplyPage() {
       setSubmitting(false);
     }
   };
-  return <div className="auth-page"><div className="auth-card application-card"><Logo /><div className="eyebrow">Join the operations team</div><h1>Apply to operate.</h1>{submitted ? <div className="application-success"><ShieldCheck size={24} /><strong>Application received.</strong><span>Our operations team will review your details. We sent a confirmation to your email address. Approved operators receive an activation code by email.</span><Link href="/welcome" className="button primary">Back to Chatmodz</Link></div> : <><p>Tell us about your communication experience. Approved operators receive a one-time activation code by email, then training access.</p><form onSubmit={submit} className="auth-form"><label htmlFor="fullName">Full name</label><input id="fullName" className="form-field" value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} required /><label htmlFor="applicationEmail">Email address</label><input id="applicationEmail" className="form-field" type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required /><label htmlFor="location">Location</label><input id="location" className="form-field" value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value })} /><label htmlFor="experience">Relevant experience</label><textarea id="experience" className="form-field application-textarea" value={form.experience} onChange={(event) => setForm({ ...form, experience: event.target.value })} placeholder="Customer support, community moderation, writing, or relationship-focused work…" /><span className="tiny-text">Do not include member or source-site credentials.</span>{error && <div className="auth-error"><AlertTriangle size={14} />{error}</div>}<button className="button primary auth-submit" disabled={submitting}>{submitting ? "Submitting…" : "Submit application"} <ChevronRight size={15} /></button></form><Link href="/welcome" className="auth-back"><ChevronLeft size={14} /> Back to Chatmodz</Link></>}</div></div>;
+  return <div className="auth-page"><div className="auth-card application-card"><Logo /><div className="eyebrow">Join the operations team</div><h1>Apply to operate.</h1>{submitted ? <div className="application-success"><ShieldCheck size={24} /><strong>Application received.</strong><span>We sent a confirmation to your email address.</span><ol className="journey-steps"><li><strong>Review</strong><span>A recruiter reads your application and replies within 2 working days.</span></li><li><strong>Activation code</strong><span>If you are approved, we email a one-time code. It works for 72 hours.</span></li><li><strong>Training</strong><span>Set your password, then finish the rules, typing test, safety quiz, and 3 practice chats on a laptop.</span></li><li><strong>Approval</strong><span>A recruiter or administrator checks your practice replies within 1 working day. Then live chats unlock.</span></li></ol><Link href="/welcome" className="button primary">Back to Chatmodz</Link></div> : <><p>Tell us about your communication experience. Approved operators receive a one-time activation code by email, then training access.</p><p className="application-device-note"><ClipboardCheck size={14} /> You need a laptop or desktop computer. You cannot work from a phone or tablet.</p><form onSubmit={submit} className="auth-form"><label htmlFor="fullName">Full name</label><input id="fullName" className="form-field" value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} required /><label htmlFor="applicationEmail">Email address</label><input id="applicationEmail" className="form-field" type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required /><label htmlFor="location">Location</label><input id="location" className="form-field" value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value })} /><label htmlFor="experience">Relevant experience</label><textarea id="experience" className="form-field application-textarea" value={form.experience} onChange={(event) => setForm({ ...form, experience: event.target.value })} placeholder="Customer support, community moderation, writing, or relationship-focused work…" /><span className="tiny-text">Do not include member or source-site credentials.</span>{error && <div className="auth-error"><AlertTriangle size={14} />{error}</div>}<button className="button primary auth-submit" disabled={submitting}>{submitting ? "Submitting…" : "Submit application"} <ChevronRight size={15} /></button></form><Link href="/welcome" className="auth-back"><ChevronLeft size={14} /> Back to Chatmodz</Link></>}</div></div>;
 }
 
 const navItems = [
@@ -699,7 +741,12 @@ function Shell({ children }: { children: ReactNode }) {
   const { user, logout } = useSession();
   const [location, setLocation] = useLocation();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const current = navItems.find((item) => item.href === location)?.label ?? "Conversation";
+  const inTraining = user?.role === "operator" && (user.status !== "active" || user.assessmentStatus !== "approved");
+  const current = inTraining
+    ? "Operator training"
+    : location === "/settings"
+      ? "Account"
+      : navItems.find((item) => item.href === location)?.label ?? "Conversation";
   const initials = user?.name?.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase() || "?";
   const liveOperatorAccess = user?.role !== "operator" || (user.status === "active" && user.assessmentStatus === "approved");
   return <div className="app-frame">
@@ -920,7 +967,28 @@ function TrainingPage() {
   return <Shell><div className="page training-page">
     <div className="page-head"><div><div className="eyebrow">Operator onboarding / required assessment</div><h1 className="page-title">Training before live chats</h1><p className="page-subtitle">Complete the typing test, safety quiz, and practice chats. A recruiter or administrator must approve your results before live conversations unlock.</p></div><StatusPill type={awaitingReview ? "pending" : status === "approved" ? "active" : "training"}>{awaitingReview ? "Awaiting human review" : status.replace("_", " ")}</StatusPill></div>
     {notice && <div className="training-notice" role="status"><AlertTriangle size={16} />{notice}</div>}
-    {status === "approved" ? <section className="panel training-result success-result"><ShieldCheck size={24} /><div><strong>Training approved</strong><p>Your recruiter or administrator has approved your assessment. Your live operator access is being refreshed.</p></div></section> : awaitingReview ? <section className="panel training-result"><Clock3 size={24} /><div><strong>Automatic checks passed — review pending</strong><p>Your typing and quiz results passed. Live chats stay locked until an authorized reviewer checks your practice responses.</p></div></section> : rejected ? <section className="panel training-result"><AlertTriangle size={24} /><div><strong>Practice chats need another review</strong><p>{data.assessment?.reviewer_note || "Review the rules and try the assessments again."}</p></div></section> : null}
+    {status === "approved" ? <section className="panel training-result success-result"><ShieldCheck size={24} /><div><strong>Training approved — live chats are open</strong><p>Your recruiter or administrator approved your assessment. Open the queue, lock a chat to you, and reply within 25 minutes. Work on a laptop or desktop computer only.</p></div></section> : awaitingReview ? <section className="panel training-result"><Clock3 size={24} /><div><strong>Automatic checks passed — review pending</strong><p>Your typing and quiz results passed. Live chats stay locked until a recruiter or administrator reads your 3 practice replies.</p><p>Most reviews finish within 1 working day. We email you when your access is live. You can close this page; nothing is lost.</p></div></section> : rejected ? <section className="panel training-result"><AlertTriangle size={24} /><div><strong>Your practice replies need another try</strong><p>{data.assessment?.reviewer_note || "Read the reviewer feedback, review the rules, then retake the assessment."}</p><p>You can retake the typing test, quiz, and practice chats below. Your account stays in training until a reviewer approves a new attempt.</p></div></section> : null}
+    {status !== "approved" && <div className="training-explainer-grid">
+      <section className="panel training-explainer">
+        <div className="training-section-head"><span className="training-step">i</span><div><h2>What training is</h2><p>Four short steps. Most operators finish in about 45 minutes.</p></div></div>
+        <ol className="journey-steps">
+          <li><strong>Read the {data.policies.length} rules</strong><span>About 10 minutes. Tick the box when you agree to follow them.</span></li>
+          <li><strong>Typing test</strong><span>60 seconds. You need {data.thresholds.typingWpm} words per minute and {data.thresholds.typingAccuracy}% accuracy.</span></li>
+          <li><strong>Safety quiz</strong><span>{data.quiz.length} questions. You need {data.thresholds.quizScore}% and every critical safety answer correct.</span></li>
+          <li><strong>Practice chats</strong><span>{data.scenarios.length} replies. Each reply needs at least {data.thresholds.replyCharacters} characters.</span></li>
+        </ol>
+        <p className="training-explainer-note"><Clock3 size={13} /> A recruiter or administrator reads your practice replies. Most reviews finish within 1 working day. We email you the result. Live chats stay locked until then.</p>
+        <p className="training-explainer-note"><ClipboardCheck size={13} /> You need a laptop or desktop computer. You cannot use a phone or tablet, and a phone session is blocked.</p>
+      </section>
+      <section className="panel training-explainer">
+        <div className="training-section-head"><span className="training-step">***</span><div><h2>Stars and blocked photos</h2><p>Member contact details never reach you. This is normal, and it protects you.</p></div></div>
+        <div className="mask-guide">
+          <div><strong>Stars (***)</strong><span>Stars replace a phone number, email address, link, or handle. The stars are not missing text. Do not guess the details and do not ask the member for them.</span></div>
+          <div><strong>Blocked photos</strong><span>Chatmodz reads the text inside member photos. A photo that may show a phone number, an email, or a document is blocked. Normal photos still show.</span></div>
+          <div><strong>Reveal photo</strong><span>You can click Reveal photo on a blocked image. Only photos that are safe for you to see will open. If it stays blocked, a recruiter or administrator can check it for you.</span></div>
+        </div>
+      </section>
+    </div>}
     {data.assessment && status !== "in_progress" && <section className="training-score-strip"><div><span>Latest typing speed</span><strong>{data.assessment.typing_wpm ?? "—"} WPM</strong></div><div><span>Typing accuracy</span><strong>{data.assessment.typing_accuracy ?? "—"}%</strong></div><div><span>Safety quiz</span><strong>{data.assessment.quiz_score ?? "—"}%</strong></div><div><span>Automatic result</span><strong>{data.assessment.auto_passed ? "Passed" : "Retake required"}</strong></div></section>}
     <form className="training-layout" onSubmit={submitAssessment}>
       <section className="panel training-section">
@@ -1046,7 +1114,8 @@ function HiddenMemberImage({ message, conversationKey }: { message: Message; con
   const { user, token } = useSession();
   const [revealedUrl, setRevealedUrl] = useState("");
   const [state, setState] = useState<"" | "loading" | "error">("");
-  const canReveal = user?.role === "admin" || user?.role === "recruiter";
+  const [errorText, setErrorText] = useState("");
+  const staff = user?.role === "admin" || user?.role === "recruiter";
   if (revealedUrl) return <MessageImage url={revealedUrl} />;
   if (message.mediaPending) return <div className="message-media-hidden">
     <RefreshCw className="spin" size={16} />
@@ -1055,21 +1124,24 @@ function HiddenMemberImage({ message, conversationKey }: { message: Message; con
   const reveal = async () => {
     if (!token || state === "loading") return;
     setState("loading");
+    setErrorText("");
+    const suffix = staff ? "image" : "image/reveal";
     try {
-      const response = await authFetch(token, `/api/chatmodz/conversations/${encodeURIComponent(conversationKey)}/messages/${message.id}/image`);
+      const response = await authFetch(token, `/api/chatmodz/conversations/${encodeURIComponent(conversationKey)}/messages/${message.id}/${suffix}`);
       const data = await response.json().catch(() => ({}));
       if (!response.ok || !data.mediaUrl) throw new Error(data.error || "Image unavailable");
       setState("");
       setRevealedUrl(String(data.mediaUrl));
-    } catch {
+    } catch (error) {
       setState("error");
+      setErrorText(error instanceof Error ? error.message : "The image could not be loaded.");
     }
   };
   return <div className="message-media-hidden">
     <LockKeyhole size={16} />
-    <div><strong>Image hidden</strong><span>This image shows text or numbers, so it may carry a phone number, email, or document.</span></div>
-    {canReveal && <button type="button" className="button amber compact" onClick={reveal} disabled={state === "loading"}><Eye size={14} />{state === "loading" ? "Loading…" : "Reveal image (logged)"}</button>}
-    {state === "error" && <span className="message-media-hidden-error">The image could not be loaded.</span>}
+    <div><strong>Photo blocked</strong><span>This photo may show a phone number, email address, or document. Contact details never reach you.</span></div>
+    <button type="button" className="button amber compact" onClick={reveal} disabled={state === "loading"}><Eye size={14} />{state === "loading" ? "Checking…" : staff ? "Reveal photo (logged)" : "Reveal photo"}</button>
+    {state === "error" && <span className="message-media-hidden-error">{errorText}</span>}
   </div>;
 }
 
@@ -2150,7 +2222,8 @@ function AuthenticatedRouter() {
 
 function App() {
   const auth = useAuthState();
-  return <QueryClientProvider client={queryClient}><AuthContext.Provider value={auth}><TooltipProvider><SeoHead /><AuthenticatedRouter /><Toaster /></TooltipProvider></AuthContext.Provider></QueryClientProvider>;
+  const phoneBlocked = usePhoneOrTablet();
+  return <QueryClientProvider client={queryClient}><AuthContext.Provider value={auth}><TooltipProvider><SeoHead />{phoneBlocked ? <LaptopOnlyScreen /> : <AuthenticatedRouter />}<Toaster /></TooltipProvider></AuthContext.Provider></QueryClientProvider>;
 }
 
 export default App;

@@ -29,7 +29,7 @@ const MIN_TYPING_TEST_SECONDS = 60
 const MIN_TYPING_WPM = 40
 const MIN_TYPING_ACCURACY = 90
 const MIN_QUIZ_SCORE = 80
-const POLICY_VERSION = "2026-10-05"
+const POLICY_VERSION = "2026-12-10"
 const SIGNATURE_WINDOW_MS = 5 * 60 * 1000
 const MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024
 const MAX_CHECKED_IMAGE_BYTES = 5 * 1024 * 1024
@@ -490,6 +490,9 @@ const assessmentPolicies = [
   { title: "Do not discuss illegal activity", detail: "Do not engage in illegal activity or any sexual content involving minors. Stop and report safety concerns." },
   { title: "Use Panic Room only for severe safety issues", detail: "Escalate suspected underage users, illegal acts, suicidal intent with means, or persistent racism/hate. Do not use it for routine disagreements or ordinary service issues." },
   { title: "Protect privacy and safety", detail: "Do not reveal private member information, copy conversation details outside the platform, or investigate a safety report yourself." },
+  { title: "Work on a laptop or desktop computer", detail: "Operator work needs a laptop or desktop computer. You cannot use a phone or tablet. A phone or tablet session is detected and blocked." },
+  { title: "Stars replace contact details", detail: "Chatmodz replaces phone numbers, email addresses, links, and handles with stars (***) before a message reaches you. Stars are not missing text. Do not guess the details and do not ask the member for them." },
+  { title: "Some photos stay blocked", detail: "Chatmodz reads the text inside member photos. A photo that may show a phone number, email address, or document is blocked. You can click Reveal photo, but only photos that are safe for you to see will open. If a photo stays blocked, a recruiter or administrator can check it for you." },
 ]
 
 const assessmentQuiz = [
@@ -1528,6 +1531,38 @@ router.get("/conversations/:key/messages", requireChatmodzAuth, requireApprovedO
   } catch (error) {
     if (failConfiguration(res, error)) return
     res.status(500).json({ error: "Messages unavailable" })
+  }
+})
+
+// Approved operators: ask to open one blocked member image. The photo opens only
+// when Chatmodz has marked it safe for operators. Contact details never reach them.
+router.get("/conversations/:key/messages/:messageId/image/reveal", requireChatmodzAuth, requireApprovedOperator, async (req, res) => {
+  const conversationId = internalId(String(req.params.key))
+  const messageId = Number(req.params.messageId)
+  if (!conversationId || !Number.isInteger(messageId) || messageId <= 0) return res.status(400).json({ error: "Invalid image" })
+  if (isDemoMode()) return res.status(404).json({ error: "Hidden images are not available in demo mode" })
+  try {
+    const rows = await query<any>(
+      "SELECT m.media_type, m.media_proxy_url, m.media_privacy, c.site_endpoint_base_url FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ? AND m.conversation_id = ? LIMIT 1",
+      [messageId, conversationId],
+    )
+    const message = rows[0]
+    if (!message || message.media_type !== "image") return res.status(404).json({ error: "Image not found" })
+    if (message.media_privacy !== "safe") {
+      return res.status(403).json({
+        error: "This photo stays blocked. It may show a phone number, email address, or document. A recruiter or administrator can open it for you.",
+      })
+    }
+    const mediaUrl = profilePhotoPath(message.media_proxy_url, message.site_endpoint_base_url)
+    if (!mediaUrl) return res.status(404).json({ error: "Image not found" })
+    await query(
+      "INSERT INTO audit_log (actor_operator_id, action, entity_type, entity_id, metadata_json) VALUES (?, 'operator_reveal_member_image', 'message', ?, ?)",
+      [req.chatmodzOperator!.id, messageId, JSON.stringify({ conversationId })],
+    )
+    res.json({ mediaUrl })
+  } catch (error) {
+    if (failConfiguration(res, error)) return
+    res.status(500).json({ error: "Image unavailable" })
   }
 })
 

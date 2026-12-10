@@ -21,9 +21,14 @@ The web artifact is a live-data client for the dedicated Chatmodz API:
   status, media metadata, and browser push notification controls
 - member message images are read with a text reader (OCR) before an operator
   sees them; a normal photo shows, and an image with a phone number, email,
-  link, or document stays hidden; recruiters and administrators can reveal one
-  hidden image and every reveal is written to the audit log; a failed or slow
-  read keeps the image hidden
+  link, or document stays hidden; an operator can ask to reveal one, and the
+  photo opens only when it was marked safe for operators; recruiters and
+  administrators can open a hidden image and every reveal is written to the
+  audit log; a failed or slow read keeps the image hidden
+- stars (***) replace phone numbers, email addresses, links, and handles in
+  every message before an operator sees it
+- operator work requires a laptop or desktop computer; a phone or tablet is
+  detected and blocked, and the training rules and emails state the rule
 - profile and message photos are shrunk to WebP (up to 1000 px) inside the API
   photo proxy, kept in memory after the first load, and cached by the browser
   and by the web client, so the queue and threads open fast

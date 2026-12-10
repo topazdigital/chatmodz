@@ -2336,3 +2336,240 @@ body { color: var(--ink); }
   .auth-card .brand-mark { display: block; margin-bottom: 12px; }
   .auth-card .eyebrow { display: inline-flex; }
 }
+
+/* ==========================================================================
+   Brand colours, last pass: pink top bar, green section bars, purple rules
+   and pastel working cards. This block is last, so it wins every earlier rule.
+   ========================================================================== */
+:root {
+  --pink: #e6007e;
+  --pink-bright: #ff3d8b;
+  --pink-soft: #ffe3f0;
+  --grass: #43a047;
+  --grass-deep: #2f8b3f;
+  --grass-soft: #e3f7e8;
+  --grape: #7b3fc4;
+  --grape-soft: #ece3ff;
+  --red: #d63535;
+}
+
+/* Top bar: one bright pink band, like the chat head of the reference. */
+.topbar {
+  background: linear-gradient(100deg, #e6007e 0%, #fb2a83 58%, #ff6aa2 100%);
+  border-bottom: 0;
+  box-shadow: 0 6px 20px rgba(230, 0, 126, .22);
+}
+.topbar .crumb, .topbar .crumb strong { color: #ffffff; }
+.topbar .icon-button { color: #ffffff; }
+.topbar .icon-button:hover { background: rgba(255, 255, 255, .18); color: #ffffff; }
+.topbar .status-pill { background: rgba(255, 255, 255, .22); color: #ffffff; }
+.topbar .avatar { background: #ffffff; color: var(--pink); }
+
+/* Sidebar: keep the dark chrome, warm the accents. */
+.sidebar {
+  background:
+    radial-gradient(120% 80% at 0% 0%, #3d1a6e 0%, transparent 62%),
+    linear-gradient(180deg, #241a4f 0%, #1a1236 55%, #120c28 100%);
+}
+.brand-dot { background: linear-gradient(140deg, #ff3d8b, #ffc94d); box-shadow: 0 4px 14px rgba(255, 61, 139, .45); }
+.sidebar-label { color: #9ae0a8; }
+.nav-link:hover { color: #ffffff; background: rgba(255, 61, 139, .2); }
+.nav-link.active {
+  color: #ffffff;
+  background: linear-gradient(100deg, #e6007e, #7b3fc4);
+  box-shadow: 0 8px 22px rgba(230, 0, 126, .38);
+}
+.operator-chip .avatar { background: linear-gradient(140deg, #ffd166, #ff9f43); color: #3d2600; }
+
+/* Pink label chips and action buttons. */
+.eyebrow {
+  background: linear-gradient(100deg, var(--pink-soft), var(--grape-soft));
+  color: #b1005f;
+}
+.button.primary {
+  background: linear-gradient(100deg, #e6007e, #b5249b);
+  color: #ffffff;
+  box-shadow: 0 8px 20px rgba(230, 0, 126, .26);
+}
+.button.primary:hover { background: linear-gradient(100deg, #cc006f, #9c1f86); }
+.button.ghost:hover { background: var(--pink-soft); border-color: #f6b6d4; }
+.button.amber { color: #4a2d00; }
+
+/* Green section bars, as on the customer and moderator cards. */
+.panel-head {
+  background: linear-gradient(100deg, #4caf50, #2f8b3f);
+  border-bottom-color: #2f8b3f;
+  border-radius: 15px 15px 0 0;
+}
+.panel-head .panel-title { color: #ffffff; }
+.panel-head .panel-kicker { color: rgba(255, 255, 255, .88); }
+.panel-head .eyebrow { background: rgba(255, 255, 255, .22); color: #ffffff; }
+.panel-head .button.ghost {
+  background: rgba(255, 255, 255, .18);
+  border-color: rgba(255, 255, 255, .55);
+  color: #ffffff;
+}
+.panel-head .button.ghost:hover { background: rgba(255, 255, 255, .32); }
+.panel-head .status-pill { background: rgba(255, 255, 255, .24); color: #ffffff; }
+.panel-head > svg, .panel-head .panel-title svg { color: #ffffff; }
+
+/* Working cards keep a soft colour wash, one hue per slot. */
+.metric-card {
+  border-radius: 14px;
+  background: linear-gradient(160deg, #ffffff 18%, color-mix(in srgb, var(--metric-color, #e6007e) 24%, #ffffff) 100%);
+}
+.metric-card:before { background: var(--metric-color, var(--pink)); }
+.metric-value { color: #16203f; }
+
+/* Tabs: a green pill for the open tab. */
+.admin-tabs {
+  gap: 6px;
+  padding: 5px;
+  margin: 4px 0 18px;
+  border: 1px solid #e6e9f5;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, .75);
+}
+.admin-tabs .filter-button { border-radius: 8px; }
+.admin-tabs .filter-button.selected {
+  background: linear-gradient(100deg, #4caf50, #2f8b3f);
+  border-color: #2f8b3f;
+  color: #ffffff;
+  box-shadow: 0 6px 14px rgba(47, 139, 63, .26);
+}
+.filter-button:hover { color: #2f7a3f; background: var(--grass-soft); border-color: #bfe3c5; }
+.filter-button.selected:hover { color: #ffffff; }
+
+/* Tables and filters. */
+.data-table th { background: #eaf7ec; color: #2f7a3f; }
+.data-table tr:hover td { background: #fff4fa; }
+.filters { background: #f4fbf5; border-bottom-color: #dcefdf; }
+.search-field:focus, .form-field:focus { border-color: var(--grape); box-shadow: 0 0 0 3px rgba(123, 63, 196, .16); }
+
+/* Status colours. */
+.status-pill.active, .status-pill.open, .status-pill.connected { color: #1f7a3a; background: var(--grass-soft); }
+.status-pill.pending, .status-pill.training, .status-pill.review, .status-pill.degraded { color: #8a5300; background: #fff2d4; }
+.status-pill.urgent { color: #b1005f; background: var(--pink-soft); }
+
+/* Team messages: colour the head band and the unread chip. */
+.team-head { background: linear-gradient(100deg, #f1fbf3, #f8f2ff); border-bottom-color: #dcefdf; }
+.team-intro-icon { background: linear-gradient(140deg, #ffe3f0, #e3f7e8); color: #b1005f; }
+.team-intro-item { background: linear-gradient(160deg, #ffffff, #fff6fb); }
+.team-thread-row.selected { box-shadow: inset 3px 0 0 var(--pink); }
+.team-unread { background: linear-gradient(100deg, #e6007e, #ff6aa2); }
+
+/* Landing page: pink hero, green and purple cards, bright close. */
+.landing-page {
+  background:
+    radial-gradient(55rem 28rem at 6% -8%, rgba(230, 0, 126, .16), transparent 62%),
+    radial-gradient(48rem 26rem at 98% 6%, rgba(67, 160, 71, .16), transparent 60%),
+    radial-gradient(52rem 30rem at 60% 108%, rgba(123, 63, 196, .14), transparent 62%),
+    #f8f9ff;
+}
+.landing-nav { border-bottom: 1px solid #f2dbe8; }
+.landing-nav .brand-mark { color: #1b1440; }
+.landing-nav-actions .button.primary { background: linear-gradient(100deg, #e6007e, #b5249b); }
+.landing-hero h1 em {
+  background: linear-gradient(100deg, #e6007e 10%, #7b3fc4 55%, #2f8b3f 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.landing-actions .button.amber {
+  background: linear-gradient(100deg, #e6007e, #b5249b);
+  color: #ffffff;
+  box-shadow: 0 10px 24px rgba(230, 0, 126, .28);
+}
+.landing-actions .button.amber:hover { background: linear-gradient(100deg, #cc006f, #9c1f86); }
+.landing-grid article {
+  padding: 24px;
+  border: 1px solid #e6e9f5;
+  border-top: 4px solid var(--card-accent, #e6007e);
+  border-radius: 16px;
+  background: #ffffff;
+  box-shadow: 0 12px 28px rgba(27, 20, 64, .07);
+}
+.landing-grid article:nth-child(2) { --card-accent: #43a047; }
+.landing-grid article:nth-child(3) { --card-accent: #7b3fc4; }
+.landing-grid article h2 { color: #1b1440; }
+.landing-icon { background: var(--pink-soft); color: #b1005f; }
+.landing-icon.teal-icon { background: var(--grass-soft); color: #2f8b3f; }
+.landing-grid article:nth-child(3) .landing-icon { background: var(--grape-soft); color: #6b2fb5; }
+.landing-level-list { border-top: 0; }
+.landing-level-list > div {
+  margin-bottom: 10px;
+  padding: 15px 16px;
+  border: 1px solid #e6e9f5;
+  border-bottom: 1px solid #e6e9f5;
+  border-left: 4px solid var(--card-accent, #e6007e);
+  border-radius: 12px;
+  background: #ffffff;
+}
+.landing-level-list > div:nth-child(2) { --card-accent: #43a047; }
+.landing-level-list > div:nth-child(3) { --card-accent: #7b3fc4; }
+.level-number { color: #b1005f; font-weight: 700; }
+.landing-contact {
+  padding: 34px 34px;
+  border: 0;
+  border-radius: 20px;
+  background: linear-gradient(100deg, #e6007e, #7b3fc4);
+  color: #ffffff;
+  box-shadow: 0 18px 40px rgba(123, 63, 196, .24);
+}
+.landing-contact h2 { color: #ffffff; }
+.landing-contact .eyebrow { background: rgba(255, 255, 255, .22); color: #ffffff; }
+.landing-contact .button.primary { background: #ffffff; color: #b1005f; box-shadow: none; }
+.landing-contact .button.primary:hover { background: #ffeaf4; }
+.landing-footer {
+  padding: 16px 0 22px;
+  border-top: 1px solid #e6e9f5;
+  background: rgba(255, 255, 255, .7);
+}
+
+/* Sign-in pages share the same colour language. */
+.auth-page {
+  background:
+    radial-gradient(circle at 10% 6%, rgba(230, 0, 126, .18), transparent 24rem),
+    radial-gradient(circle at 90% 10%, rgba(67, 160, 71, .16), transparent 24rem),
+    radial-gradient(circle at 60% 98%, rgba(123, 63, 196, .18), transparent 26rem),
+    #f6f7fd;
+}
+.auth-card { border-top: 5px solid var(--pink); }
+.application-card { border-top: 5px solid var(--grass); }
+
+/* Keep the desk inside the window. */
+.app-frame { overflow-x: clip; }
+.page, .metric-grid, .report-columns, .conversation-layout { min-width: 0; }
+
+@media (max-width: 720px) {
+  .panel-head { border-radius: 13px 13px 0 0; }
+  .landing-contact { padding: 26px 20px; }
+  .admin-tabs { padding: 4px; }
+}
+
+/* Panels hold wide tables; let grid columns shrink so no card is cut off. */
+.compensation-stack, .compensation-grid, .report-columns { min-width: 0; }
+.compensation-grid > *, .metric-grid > *, .report-columns > * { min-width: 0; }
+.compensation-grid > .panel, .compensation-stack > .panel { overflow: hidden; }
+.landing-device-note { flex-wrap: nowrap; align-items: flex-start; gap: 8px; }
+.landing-device-note svg { flex: 0 0 auto; margin-top: 2px; }
+@media (max-width: 560px) {
+  .landing-device-note { flex-wrap: wrap; }
+}
+
+/* Table panels stay rounded; the table itself scrolls inside its wrapper. */
+.compensation-grid > .panel, .compensation-stack > .panel { overflow: visible; }
+
+/* Device note: keep the icon with the first line on every width. */
+.landing-device-note { flex-wrap: nowrap; }
+@media (max-width: 560px) { .landing-device-note { flex-wrap: nowrap; } }
+/* Pay and level tables share a narrow panel; let the columns fit. */
+.compensation-table { min-width: 100%; }
+
+/* Pay and level tables: allow wrapping so both panels fit side by side. */
+.compensation-table { min-width: 0; }
+.compensation-table th, .compensation-table td { white-space: normal; padding-left: 12px; padding-right: 12px; }
+.compensation-table .compact-select { min-width: 0; width: 100%; max-width: 150px; }
+
+/* Pay and levels: one full-width column so each table has room. */
+.compensation-grid { grid-template-columns: minmax(0, 1fr); }

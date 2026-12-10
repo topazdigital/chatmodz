@@ -4,6 +4,7 @@ import crypto from "node:crypto"
 import bcrypt from "bcrypt"
 import jwt from "jsonwebtoken"
 import webpush from "web-push"
+import { containsPrivateDetails, maskPrivateDetails } from "./privacy.js"
 import {
   activationCodeIssuedEmail,
   applicationApprovedEmail,
@@ -367,8 +368,8 @@ function profileDetails(value: unknown, siteBaseUrl?: unknown): ProfileDetails |
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return undefined
   const record = candidate as Record<string, unknown>
   const result: ProfileDetails = {}
-  if (typeof record.location === "string" && record.location.trim()) result.location = record.location.trim().slice(0, MAX_PROFILE_TEXT_LENGTH)
-  if (typeof record.bio === "string" && record.bio.trim()) result.bio = record.bio.trim().slice(0, MAX_PROFILE_TEXT_LENGTH)
+  if (typeof record.location === "string" && record.location.trim()) result.location = maskPrivateDetails(record.location.trim().slice(0, MAX_PROFILE_TEXT_LENGTH))
+  if (typeof record.bio === "string" && record.bio.trim()) result.bio = maskPrivateDetails(record.bio.trim().slice(0, MAX_PROFILE_TEXT_LENGTH))
   const age = Number(record.age)
   if (Number.isInteger(age) && age > 0 && age < 130) result.age = age
   if (Array.isArray(record.gallery)) {
@@ -1376,7 +1377,7 @@ router.get("/conversations", requireChatmodzAuth, requireApprovedOperator, async
       key: publicKey(Number(row.id)),
       fakeUser: { id: -1, name: row.managed_profile_alias, photo: profilePhotoPath(row.managed_profile_photo_url, row.site_endpoint_base_url), profile: profileDetails(row.managed_profile_profile_json) },
       realUser: { id: -2, name: row.member_alias, photo: profilePhotoPath(row.member_photo_url, row.site_endpoint_base_url), profile: profileDetails(row.member_profile_json) },
-      lastMessage: row.last_message || "",
+      lastMessage: maskPrivateDetails(row.last_message || ""),
       lastTime: Math.floor(new Date(row.last_message_at).getTime() / 1000),
       msgCount: Number(row.msg_count || 0),
       lastSenderFake: row.last_sender_type === "managed_profile",
@@ -1433,7 +1434,7 @@ router.get("/conversations/:key/messages", requireChatmodzAuth, requireApprovedO
         senderType: row.sender_type,
         u1: row.sender_type === "managed_profile" ? -1 : -2,
         u2: row.sender_type === "managed_profile" ? -2 : -1,
-        message: row.body,
+        message: maskPrivateDetails(row.body || ""),
         time: Math.floor(new Date(row.sent_at).getTime() / 1000),
         read: row.delivery_status === "delivered" ? 1 : 0,
         mediaUrl: row.media_type === "image"
@@ -1697,6 +1698,9 @@ router.post("/conversations/:key/reply", requireChatmodzAuth, requireApprovedOpe
     return res.status(400).json({ error: "Do not arrange or suggest an in-person meeting. Redirect to online chat." })
   }
   if (/(?:https?:\/\/|www\.|[\w.%+-]+@[\w.-]+\.[a-z]{2,}|\b(?:whatsapp|telegram|instagram|facebook|snapchat|tiktok)\b|\+?\d[\d\s().-]{8,}\d)/i.test(body)) {
+    return res.status(400).json({ error: "Do not share contact details or direct anyone off this platform." })
+  }
+  if (containsPrivateDetails(body)) {
     return res.status(400).json({ error: "Do not share contact details or direct anyone off this platform." })
   }
   const explicitContent = /\b(?:sex|sext(?:ing)?|nude|naked|dick|cock|pussy|blowjob|orgasm|fuck(?:ing)?)\b/i
@@ -2076,6 +2080,7 @@ router.post("/admin/applications/:id/activation-code", requireChatmodzAuth, requ
   }
   const activationCode = `cmz-${crypto.randomBytes(18).toString("base64url")}`
   const placeholderPasswordHash = await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 12)
+  let applicant: { full_name: string; email: string } | null = null
   try {
     await withTransaction(async (connection) => {
       const [applicationRows] = await connection.execute<any[]>(
@@ -2085,6 +2090,7 @@ router.post("/admin/applications/:id/activation-code", requireChatmodzAuth, requ
       const application = applicationRows[0]
       if (!application) throw new AdminActionError("Application not found", 404)
       if (application.status !== "approved") throw new AdminActionError("Only approved applications can receive a replacement activation code", 409)
+      applicant = { full_name: String(application.full_name || ""), email: String(application.email || "") }
 
       const [operatorRows] = await connection.execute<any[]>(
         "SELECT id, role, status FROM operators WHERE email = ? LIMIT 1 FOR UPDATE",
@@ -2122,8 +2128,9 @@ router.post("/admin/applications/:id/activation-code", requireChatmodzAuth, requ
       )
     })
     const settings = mailSettings()
-    const delivery = settings
-      ? await sendMail({ to: application.email, ...activationCodeIssuedEmail(application.full_name, activationCode, 72, settings.appUrl) })
+    const recipient = applicant as { full_name: string; email: string } | null
+    const delivery = settings && recipient?.email
+      ? await sendMail({ to: recipient.email, ...activationCodeIssuedEmail(recipient.full_name, activationCode, 72, settings.appUrl) })
       : { sent: false, error: "Email is not configured", skipped: true }
     res.json({ activationCode, expiresInHours: 72, emailSent: delivery.sent, emailError: delivery.error || null })
   } catch (error) {

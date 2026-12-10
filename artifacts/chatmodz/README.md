@@ -19,6 +19,14 @@ The web artifact is a live-data client for the dedicated Chatmodz API:
 - anonymized conversation queue with 10-minute locks and keepalive
 - real message loading, 75-character minimum, duplicate-reply checks, delivery
   status, media metadata, and browser push notification controls
+- member message images are read with a text reader (OCR) before an operator
+  sees them; a normal photo shows, and an image with a phone number, email,
+  link, or document stays hidden; recruiters and administrators can reveal one
+  hidden image and every reveal is written to the audit log; a failed or slow
+  read keeps the image hidden
+- profile and message photos are shrunk to WebP (up to 1000 px) inside the API
+  photo proxy, kept in memory after the first load, and cached by the browser
+  and by the web client, so the queue and threads open fast
 - visible reply rules, 25-minute timing alerts and review records, and
   recruiter/admin-only Panic Room reports for the defined severe safety cases
 - append-only shared operator handoff notes, each saved with its author and
@@ -78,6 +86,9 @@ The API server expects these production environment variables:
 - `CHATMODZ_JWT_SECRET` — a separate staff-session signing secret
 - `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` — optional push
   notification configuration
+- `CHATMODZ_OCR_CACHE_DIR` — optional folder for the image text reader’s
+  English data file; it defaults to the system temp folder. The server needs
+  internet access the first time it reads an image, to download that file
 - one environment secret per connected site, referenced by the site's
   `secret_env_key` (for example `CHATMODZ_RDN_SECRET`)
 

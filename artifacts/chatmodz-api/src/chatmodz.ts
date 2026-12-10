@@ -5,6 +5,8 @@ import bcrypt from "bcrypt"
 import jwt from "jsonwebtoken"
 import webpush from "web-push"
 import { containsPrivateDetails, maskPrivateDetails } from "./privacy.js"
+import { imageShowsContactDetails } from "./image-guard.js"
+import { cachedImage, etagMatches, optimizeImage, type OptimizedImage } from "./image-optimizer.js"
 import {
   activationCodeIssuedEmail,
   applicationApprovedEmail,
@@ -30,6 +32,7 @@ const MIN_QUIZ_SCORE = 80
 const POLICY_VERSION = "2026-10-05"
 const SIGNATURE_WINDOW_MS = 5 * 60 * 1000
 const MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024
+const MAX_CHECKED_IMAGE_BYTES = 5 * 1024 * 1024
 const MAX_PROFILE_GALLERY_ITEMS = 8
 const MAX_PROFILE_TEXT_LENGTH = 1000
 const MAX_APPLICATION_EXPERIENCE = 4000
@@ -233,6 +236,20 @@ async function ensureConversationColumns() {
   }
 }
 
+async function ensureMessageColumns() {
+  try {
+    const existing = await query<any>(
+      "SELECT 1 AS present FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'messages' AND column_name = 'media_privacy' LIMIT 1",
+    )
+    if (!existing.length) {
+      await query("ALTER TABLE messages ADD COLUMN `media_privacy` VARCHAR(12) NULL")
+      console.log("[Chatmodz] Added message column media_privacy")
+    }
+  } catch (error) {
+    console.error("[Chatmodz] Could not ensure message column media_privacy:", error instanceof Error ? error.message : error)
+  }
+}
+
 async function ensureConversationNoteHistory() {
   await query(`
     CREATE TABLE IF NOT EXISTS conversation_operator_notes (
@@ -349,6 +366,7 @@ export async function initializeChatmodz() {
     await ensureAssessmentTables()
     await ensurePasswordResetTable()
     await ensureConversationColumns()
+    await ensureMessageColumns()
     await ensureConversationNoteHistory()
     void ensurePerformanceIndexes()
   } catch (error) {
@@ -694,6 +712,38 @@ async function allowedPhotoHost(hostname: string) {
   })
 }
 
+// Reads one member image once and stores the result. A failed or slow read keeps
+// the image hidden, so an operator never gets a contact detail by accident.
+const imageChecksInFlight = new Set<number>()
+
+async function checkMemberImage(messageId: number, mediaUrl: unknown, siteBaseUrl: unknown) {
+  let privacy = "hidden"
+  try {
+    const target = new URL(resolveOperatorMediaUrl(mediaUrl, siteBaseUrl))
+    if (!["http:", "https:"].includes(target.protocol) || !(await allowedPhotoHost(target.hostname))) {
+      throw new Error("Image host is not approved")
+    }
+    const response = await fetch(target, { redirect: "follow", headers: { Accept: "image/*" } })
+    if (!response.ok) throw new Error(`Image returned HTTP ${response.status}`)
+    const contentType = (response.headers.get("content-type") || "").toLowerCase()
+    if (!contentType.startsWith("image/")) throw new Error("Response was not an image")
+    const image = Buffer.from(await response.arrayBuffer())
+    if (!image.length || image.length > MAX_CHECKED_IMAGE_BYTES) throw new Error("Image size is not allowed")
+    privacy = (await imageShowsContactDetails(image)) ? "hidden" : "safe"
+  } catch (error) {
+    console.error("[Chatmodz] Member image check failed, image stays hidden:", error instanceof Error ? error.message : error)
+  }
+  await query("UPDATE messages SET media_privacy = ? WHERE id = ?", [privacy, messageId])
+}
+
+function queueMemberImageCheck(messageId: number, mediaUrl: unknown, siteBaseUrl: unknown) {
+  if (imageChecksInFlight.has(messageId)) return
+  imageChecksInFlight.add(messageId)
+  void checkMemberImage(messageId, mediaUrl, siteBaseUrl)
+    .catch((error) => console.error("[Chatmodz] Member image check could not be saved:", error))
+    .finally(() => imageChecksInFlight.delete(messageId))
+}
+
 function signature(timestamp: string, body: string, secret: string) {
   return `sha256=${crypto.createHmac("sha256", secret).update(`${timestamp}.${body}`).digest("hex")}`
 }
@@ -849,9 +899,21 @@ router.get("/health", async (_req, res) => {
   }
 })
 
+// A shrunk photo is kept in memory, so the next operator gets it without a new download.
+function sendPhoto(req: Request, res: Response, image: OptimizedImage) {
+  res.setHeader("ETag", image.etag)
+  res.setHeader("Cache-Control", "private, max-age=86400")
+  if (etagMatches(req.header("if-none-match"), image.etag)) return res.status(304).end()
+  res.setHeader("Content-Type", image.contentType)
+  res.setHeader("Content-Length", image.body.length)
+  res.send(image.body)
+}
+
 router.get("/profile-photo", requireChatmodzAuth, requireApprovedOperator, async (req, res) => {
   const requestedUrl = typeof req.query.url === "string" ? req.query.url : ""
   if (!requestedUrl) return res.status(400).json({ error: "Photo URL is required" })
+  const ready = cachedImage(requestedUrl)
+  if (ready) return sendPhoto(req, res, ready)
   try {
     let target = new URL(requestedUrl)
     if (!["http:", "https:"].includes(target.protocol) || !(await allowedPhotoHost(target.hostname))) {
@@ -879,10 +941,7 @@ router.get("/profile-photo", requireChatmodzAuth, requireApprovedOperator, async
     if (declaredLength > MAX_PROFILE_PHOTO_BYTES) return res.status(413).json({ error: "Photo is too large" })
     const body = Buffer.from(await response.arrayBuffer())
     if (body.length > MAX_PROFILE_PHOTO_BYTES) return res.status(413).json({ error: "Photo is too large" })
-    res.setHeader("Content-Type", contentType)
-    res.setHeader("Content-Length", body.length)
-    res.setHeader("Cache-Control", "private, max-age=300")
-    res.send(body)
+    sendPhoto(req, res, await optimizeImage(body, contentType.split(";")[0].trim(), requestedUrl))
   } catch (error) {
     if (failConfiguration(res, error)) return
     console.error("[Chatmodz] Profile photo proxy failed:", error instanceof Error ? error.message : error)
@@ -1416,7 +1475,7 @@ router.get("/conversations/:key/messages", requireChatmodzAuth, requireApprovedO
     )
     const conversation = conversations[0]
     if (!conversation) return res.status(404).json({ error: "Conversation not found" })
-    const rows = await query<any>("SELECT id, sender_type, body, media_proxy_url, media_type, sent_at, delivery_status FROM messages WHERE conversation_id = ? ORDER BY sent_at ASC, id ASC", [conversationId])
+    const rows = await query<any>("SELECT id, sender_type, body, media_proxy_url, media_type, media_privacy, sent_at, delivery_status FROM messages WHERE conversation_id = ? ORDER BY sent_at ASC, id ASC", [conversationId])
     const noteRows = await query<any>(
       "SELECT id, note_text, created_at, operator_name FROM conversation_operator_notes WHERE conversation_id = ? ORDER BY created_at DESC, id DESC",
       [conversationId],
@@ -1429,19 +1488,30 @@ router.get("/conversations/:key/messages", requireChatmodzAuth, requireApprovedO
     }))
     const latestNote = noteHistory[0]
     res.json({
-      messages: rows.map((row) => ({
-        id: Number(row.id),
-        senderType: row.sender_type,
-        u1: row.sender_type === "managed_profile" ? -1 : -2,
-        u2: row.sender_type === "managed_profile" ? -2 : -1,
-        message: maskPrivateDetails(row.body || ""),
-        time: Math.floor(new Date(row.sent_at).getTime() / 1000),
-        read: row.delivery_status === "delivered" ? 1 : 0,
-        mediaUrl: row.media_type === "image"
-          ? profilePhotoPath(row.media_proxy_url, conversation.site_endpoint_base_url)
-          : operatorMediaPath(row.media_proxy_url, conversation.site_endpoint_base_url),
-        mediaType: row.media_type || "",
-      })),
+      messages: rows.map((row) => {
+        // Member images can show handwritten phone numbers, emails, or documents.
+        // Operators never receive the address; staff can reveal it through an audited endpoint.
+        const memberImage = row.sender_type === "member" && row.media_type === "image"
+        const imageHidden = memberImage && row.media_privacy !== "safe"
+        if (memberImage && !row.media_privacy) queueMemberImageCheck(Number(row.id), row.media_proxy_url, conversation.site_endpoint_base_url)
+        return {
+          id: Number(row.id),
+          senderType: row.sender_type,
+          u1: row.sender_type === "managed_profile" ? -1 : -2,
+          u2: row.sender_type === "managed_profile" ? -2 : -1,
+          message: maskPrivateDetails(row.body || ""),
+          time: Math.floor(new Date(row.sent_at).getTime() / 1000),
+          read: row.delivery_status === "delivered" ? 1 : 0,
+          mediaUrl: imageHidden
+            ? ""
+            : row.media_type === "image"
+              ? profilePhotoPath(row.media_proxy_url, conversation.site_endpoint_base_url)
+              : operatorMediaPath(row.media_proxy_url, conversation.site_endpoint_base_url),
+          mediaType: row.media_type || "",
+          mediaHidden: imageHidden,
+          mediaPending: memberImage && !row.media_privacy,
+        }
+      }),
       users: {
         "-1": { id: -1, name: conversation.managed_profile_alias, photo: profilePhotoPath(conversation.managed_profile_photo_url, conversation.site_endpoint_base_url), profile: profileDetails(conversation.managed_profile_profile_json, conversation.site_endpoint_base_url) },
         "-2": { id: -2, name: conversation.member_alias, photo: profilePhotoPath(conversation.member_photo_url, conversation.site_endpoint_base_url), profile: profileDetails(conversation.member_profile_json, conversation.site_endpoint_base_url) },
@@ -1458,6 +1528,32 @@ router.get("/conversations/:key/messages", requireChatmodzAuth, requireApprovedO
   } catch (error) {
     if (failConfiguration(res, error)) return
     res.status(500).json({ error: "Messages unavailable" })
+  }
+})
+
+// Staff only: open one hidden member image. Every reveal is written to the audit log.
+router.get("/conversations/:key/messages/:messageId/image", requireChatmodzAuth, requireApprovedOperator, requireChatmodzRecruiter, async (req, res) => {
+  const conversationId = internalId(String(req.params.key))
+  const messageId = Number(req.params.messageId)
+  if (!conversationId || !Number.isInteger(messageId) || messageId <= 0) return res.status(400).json({ error: "Invalid image" })
+  if (isDemoMode()) return res.status(404).json({ error: "Hidden images are not available in demo mode" })
+  try {
+    const rows = await query<any>(
+      "SELECT m.media_type, m.media_proxy_url, c.site_endpoint_base_url FROM messages m JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ? AND m.conversation_id = ? LIMIT 1",
+      [messageId, conversationId],
+    )
+    const message = rows[0]
+    if (!message || message.media_type !== "image") return res.status(404).json({ error: "Image not found" })
+    const mediaUrl = profilePhotoPath(message.media_proxy_url, message.site_endpoint_base_url)
+    if (!mediaUrl) return res.status(404).json({ error: "Image not found" })
+    await query(
+      "INSERT INTO audit_log (actor_operator_id, action, entity_type, entity_id, metadata_json) VALUES (?, 'reveal_member_image', 'message', ?, ?)",
+      [req.chatmodzOperator!.id, messageId, JSON.stringify({ conversationId })],
+    )
+    res.json({ mediaUrl })
+  } catch (error) {
+    if (failConfiguration(res, error)) return
+    res.status(500).json({ error: "Image unavailable" })
   }
 })
 
@@ -1898,7 +1994,7 @@ router.post("/integrations/:siteKey/messages", async (req, res) => {
     if (!site || !signedRequestIsValid(req, secretFor(site))) return res.status(401).json({ error: "Invalid integration signature" })
     const existing = await query<any>("SELECT id FROM integration_deliveries WHERE site_id = ? AND direction = 'incoming' AND external_event_id = ? LIMIT 1", [site.id, payload.eventId])
     if (existing.length) return res.status(202).json({ accepted: true, duplicate: true })
-    await withTransaction(async (connection) => {
+    const ingested = await withTransaction(async (connection) => {
       const conversations = await connection.execute("SELECT id FROM conversations WHERE site_id = ? AND external_conversation_id = ? LIMIT 1", [site.id, payload.conversationId]) as any
       let conversationId = Number(conversations[0][0]?.id || 0)
       if (!conversationId) {
@@ -1907,9 +2003,13 @@ router.post("/integrations/:siteKey/messages", async (req, res) => {
       } else {
         await connection.execute("UPDATE conversations SET member_alias = ?, managed_profile_alias = ?, member_photo_url = COALESCE(?, member_photo_url), managed_profile_photo_url = COALESCE(?, managed_profile_photo_url), member_profile_json = COALESCE(?, member_profile_json), managed_profile_profile_json = COALESCE(?, managed_profile_profile_json), last_message_at = GREATEST(last_message_at, ?) WHERE id = ?", [payload.memberAlias || "Member", payload.managedProfileAlias || "Managed profile", payload.memberPhotoUrl || null, payload.managedProfilePhotoUrl || null, memberProfile ? JSON.stringify(memberProfile) : null, managedProfile ? JSON.stringify(managedProfile) : null, new Date(payload.sentAt || Date.now()), conversationId])
       }
-      await connection.execute("INSERT INTO messages (conversation_id, external_message_id, sender_type, body, media_proxy_url, media_type, delivery_status, sent_at) VALUES (?, ?, ?, ?, ?, ?, 'received', ?)", [conversationId, payload.messageId, senderType, body, mediaUrl || null, mediaType || null, new Date(payload.sentAt || Date.now())])
+      const inserted: any = await connection.execute("INSERT INTO messages (conversation_id, external_message_id, sender_type, body, media_proxy_url, media_type, delivery_status, sent_at) VALUES (?, ?, ?, ?, ?, ?, 'received', ?)", [conversationId, payload.messageId, senderType, body, mediaUrl || null, mediaType || null, new Date(payload.sentAt || Date.now())])
       await connection.execute("INSERT INTO integration_deliveries (site_id, direction, external_event_id, conversation_id, status, attempt_count, payload_json) VALUES (?, 'incoming', ?, ?, 'processed', 1, ?)", [site.id, payload.eventId, conversationId, JSON.stringify(payload)])
+      return { conversationId, messageId: Number(inserted[0]?.insertId || 0) }
     })
+    if (senderType === "member" && mediaType === "image" && ingested.messageId) {
+      queueMemberImageCheck(ingested.messageId, mediaUrl, site.endpoint_base_url)
+    }
     if (senderType === "member") {
       void notifyPush("New conversation message", "A member message is waiting in the operator queue")
         .catch((error) => console.error("[Chatmodz] Push notification failed:", error))

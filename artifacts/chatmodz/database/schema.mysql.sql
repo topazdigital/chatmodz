@@ -222,6 +222,7 @@ CREATE TABLE IF NOT EXISTS messages (
   body TEXT NOT NULL,
   media_proxy_url VARCHAR(500) NULL,
   media_type VARCHAR(40) NULL,
+  media_privacy VARCHAR(12) NULL,
   delivery_status ENUM('received', 'queued', 'delivered', 'failed') NOT NULL DEFAULT 'received',
   sent_by_operator_id BIGINT UNSIGNED NULL,
   sent_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

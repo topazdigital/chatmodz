@@ -280,7 +280,7 @@ type Conversation = {
   lastSenderFake: boolean;
   lastMsgRead: boolean;
 };
-type Message = { id: number; senderType?: "member" | "managed_profile" | "system"; u1: number; u2: number; message: string; time: number; read: number; mediaUrl?: string; mediaType?: string };
+type Message = { id: number; senderType?: "member" | "managed_profile" | "system"; u1: number; u2: number; message: string; time: number; read: number; mediaUrl?: string; mediaType?: string; mediaHidden?: boolean; mediaPending?: boolean };
 type Stats = { activeLocks: number; totalConversations: number; messagesSent: number };
 type ConversationNotes = { text: string; updatedAt: string | null; updatedByName: string | null };
 type OperatorNote = { id: number | string; text: string; createdAt: string; authorName: string };
@@ -319,12 +319,27 @@ function photoUrl(photo?: string) {
   return `/api/uploads/${encodeURIComponent(value)}`;
 }
 
+// Every photo is kept once per session, so it does not download again when a
+// list re-renders or the operator opens the same conversation twice.
+const IMAGE_CACHE_LIMIT = 150;
+const imageCache = new Map<string, string>();
+const imageRequests = new Map<string, Promise<string>>();
+
+function rememberImage(key: string, objectUrl: string) {
+  imageCache.set(key, objectUrl);
+  while (imageCache.size > IMAGE_CACHE_LIMIT) {
+    const oldest = imageCache.keys().next().value;
+    if (!oldest || oldest === key) break;
+    URL.revokeObjectURL(imageCache.get(oldest)!);
+    imageCache.delete(oldest);
+  }
+}
+
 function useImageSource(url: string, token?: string | null) {
   const [failed, setFailed] = useState(false);
   const [source, setSource] = useState("");
   useEffect(() => {
-    let objectUrl = "";
-    const controller = new AbortController();
+    let active = true;
     setFailed(false);
     setSource("");
     if (!url) return;
@@ -332,23 +347,30 @@ function useImageSource(url: string, token?: string | null) {
       setSource(url);
       return;
     }
-    const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
-    fetch(url, { headers, signal: controller.signal })
-      .then((response) => {
-        if (!response.ok) throw new Error("Image unavailable");
-        return response.blob();
-      })
-      .then((blob) => {
-        objectUrl = URL.createObjectURL(blob);
-        setSource(objectUrl);
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setFailed(true);
-      });
-    return () => {
-      controller.abort();
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
+    const key = `${token || ""}|${url}`;
+    const cached = imageCache.get(key);
+    if (cached) {
+      setSource(cached);
+      return;
+    }
+    let request = imageRequests.get(key);
+    if (!request) {
+      request = fetch(url, { headers: token ? { Authorization: `Bearer ${token}` } : undefined })
+        .then((response) => {
+          if (!response.ok) throw new Error("Image unavailable");
+          return response.blob();
+        })
+        .then((blob) => {
+          const objectUrl = URL.createObjectURL(blob);
+          rememberImage(key, objectUrl);
+          return objectUrl;
+        })
+        .finally(() => { imageRequests.delete(key); });
+      imageRequests.set(key, request);
+    }
+    request.then((objectUrl) => { if (active) setSource(objectUrl); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
   }, [url, token]);
   return { source, failed, markFailed: () => setFailed(true) };
 }
@@ -360,7 +382,7 @@ function Avatar({ photo, name, size = 36, shape = "circle" }: { photo?: string; 
   const initials = name.split(" ").map((part) => part[0]).join("").slice(0, 2).toUpperCase();
   const style = { width: size, height: size, fontSize: Math.max(10, size * 0.32) };
   if (source && !failed) {
-    return <img className={`real-avatar ${shape === "square" ? "avatar-square" : ""}`} src={source} alt={name} style={style} onError={markFailed} />;
+    return <img className={`real-avatar ${shape === "square" ? "avatar-square" : ""}`} src={source} alt={name} style={style} loading="lazy" decoding="async" onError={markFailed} />;
   }
   return <div className={`avatar ${shape === "square" ? "avatar-square" : ""}`} style={style}>{initials || "?"}</div>;
 }
@@ -1000,7 +1022,8 @@ function ConversationRow({ conversation, userId, selected, onOpen, style }: { co
   </button>;
 }
 
-function MediaBubble({ message }: { message: Message }) {
+function MediaBubble({ message, conversationKey }: { message: Message; conversationKey: string }) {
+  if (message.mediaHidden) return <HiddenMemberImage message={message} conversationKey={conversationKey} />;
   if (!message.mediaUrl || !message.mediaType) return null;
   const url = message.mediaUrl.startsWith("/") || message.mediaUrl.startsWith("http") ? message.mediaUrl : `/api/uploads/${message.mediaUrl}`;
   if (message.mediaType === "image") return <MessageImage url={url} />;
@@ -1015,8 +1038,39 @@ function MessageImage({ url }: { url: string }) {
   if (failed) return <div className="message-media-state">Image unavailable</div>;
   if (!source) return <div className="message-media-state">Loading image…</div>;
   return <a className="message-media-link" href={source} target="_blank" rel="noreferrer">
-    <img src={source} alt="Attached image" className="message-media" onError={markFailed} />
+    <img src={source} alt="Attached image" className="message-media" loading="lazy" decoding="async" onError={markFailed} />
   </a>;
+}
+
+function HiddenMemberImage({ message, conversationKey }: { message: Message; conversationKey: string }) {
+  const { user, token } = useSession();
+  const [revealedUrl, setRevealedUrl] = useState("");
+  const [state, setState] = useState<"" | "loading" | "error">("");
+  const canReveal = user?.role === "admin" || user?.role === "recruiter";
+  if (revealedUrl) return <MessageImage url={revealedUrl} />;
+  if (message.mediaPending) return <div className="message-media-hidden">
+    <RefreshCw className="spin" size={16} />
+    <div><strong>Checking image</strong><span>Reading the image text for contact details. It is hidden until the check finishes.</span></div>
+  </div>;
+  const reveal = async () => {
+    if (!token || state === "loading") return;
+    setState("loading");
+    try {
+      const response = await authFetch(token, `/api/chatmodz/conversations/${encodeURIComponent(conversationKey)}/messages/${message.id}/image`);
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.mediaUrl) throw new Error(data.error || "Image unavailable");
+      setState("");
+      setRevealedUrl(String(data.mediaUrl));
+    } catch {
+      setState("error");
+    }
+  };
+  return <div className="message-media-hidden">
+    <LockKeyhole size={16} />
+    <div><strong>Image hidden</strong><span>This image shows text or numbers, so it may carry a phone number, email, or document.</span></div>
+    {canReveal && <button type="button" className="button amber compact" onClick={reveal} disabled={state === "loading"}><Eye size={14} />{state === "loading" ? "Loading…" : "Reveal image (logged)"}</button>}
+    {state === "error" && <span className="message-media-hidden-error">The image could not be loaded.</span>}
+  </div>;
 }
 
 function ProfileCard({ profileUser, tone }: { profileUser: ConvUser; tone: "member" | "managed" }) {
@@ -1088,6 +1142,20 @@ function ConversationPage({ inline = false, embeddedKey = "" }: { inline?: boole
     }
     setLoading(false);
   }, [conversationKey, token]);
+  const refreshMessages = useCallback(async () => {
+    if (!conversationKey || !token) return;
+    const response = await authFetch(token, `/api/chatmodz/conversations/${conversationKey}/messages`);
+    if (!response.ok) return;
+    const data = await response.json();
+    setMessages(data.messages || []);
+    setUsers(data.users || {});
+  }, [conversationKey, token]);
+  const imagesPending = messages.some((message) => message.mediaPending);
+  useEffect(() => {
+    if (!imagesPending) return;
+    const timer = window.setTimeout(() => { void refreshMessages(); }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [imagesPending, messages, refreshMessages]);
   useEffect(() => {
     setNoteHistory([]);
     setNoteDraft("");
@@ -1220,7 +1288,7 @@ function ConversationPage({ inline = false, embeddedKey = "" }: { inline?: boole
     <details className="panic-room-panel"><summary><AlertTriangle size={15} /> Panic Room — severe safety issue only <ChevronDown size={14} /></summary><form className="panic-room-form" onSubmit={submitPanicRoom}><p>Use only for a suspected underage user, illegal acts, suicidal intent with means, or persistent racism/hate. Do not use for routine disagreements.</p><label htmlFor="panicCategory">Safety category</label><select id="panicCategory" className="form-field" value={panicCategory} onChange={(event) => setPanicCategory(event.target.value)}><option value="underage">Suspected underage user</option><option value="illegal_activity">Illegal acts</option><option value="suicidal_intent_with_means">Suicidal intent with means</option><option value="persistent_racism">Persistent racism or hate</option></select><label htmlFor="panicDetails">Brief factual context (optional)</label><textarea id="panicDetails" className="form-field" value={panicDetails} onChange={(event) => setPanicDetails(event.target.value)} maxLength={1000} placeholder="Include only the minimum information needed for a reviewer."/><button className="button danger compact" type="submit" disabled={!lockedByMe || panicSubmitting}>{panicSubmitting ? "Sending report…" : "Send to recruiter and admin"}</button>{!lockedByMe && <small className="tiny-text">Lock this conversation before reporting.</small>}</form></details>
     <div className="conversation-layout">
        <section className="panel conversation-main"><div className="conversation-top"><div className="conversation-identity"><div className="avatar-stack large"><Avatar photo={selected.fakeUser.photo} name={selected.fakeUser.name} size={44} /><Avatar photo={selected.realUser.photo} name={selected.realUser.name} size={26} /></div><div><h2>{selected.fakeUser.name} <span className="arrow-muted">→</span> {selected.realUser.name}</h2><small>Conversation context and message history</small></div></div><div className="conversation-actions">{selected.lock && <StatusPill type={lockedByMe ? "active" : "pending"}>{lockedByMe ? "Locked by you" : "Locked"}</StatusPill>}<button className={`button compact ${lockedByMe ? "ghost" : "amber"}`} onClick={toggleLock} disabled={locking || (selected.lock !== null && !lockedByMe)}>{lockedByMe ? <><UnlockKeyhole size={13} /> Release</> : <><LockKeyhole size={13} /> Lock to me</>}</button></div></div>
-         <div className="messages" ref={messagesRef}>{loading ? <div className="empty-state"><RefreshCw className="spin" size={24} /><strong>Loading messages</strong></div> : messages.length ? messages.map((message, index) => { const byFake = message.senderType === "managed_profile" || message.u1 === selected.fakeUser.id; const sender = users[String(message.u1)] || (byFake ? selected.fakeUser : selected.realUser); return <div key={message.id} className={`message ${byFake ? "operator" : "member"}`}><Avatar photo={sender.photo} name={sender.name} size={27} /><div><div className="bubble">{message.mediaUrl && <MediaBubble message={message} />}{message.message && <p>{message.message}</p>}<div className="message-meta">{timeAgo(message.time)} {index === messages.length - 1 && <strong>{byFake ? "Waiting for member" : "Needs reply"}</strong>}</div></div></div></div>; }) : <div className="empty-state"><MessageSquare size={25} /><strong>No messages in this conversation</strong><span>The connected source returned an empty thread.</span></div>}</div>
+         <div className="messages" ref={messagesRef}>{loading ? <div className="empty-state"><RefreshCw className="spin" size={24} /><strong>Loading messages</strong></div> : messages.length ? messages.map((message, index) => { const byFake = message.senderType === "managed_profile" || message.u1 === selected.fakeUser.id; const sender = users[String(message.u1)] || (byFake ? selected.fakeUser : selected.realUser); return <div key={message.id} className={`message ${byFake ? "operator" : "member"}`}><Avatar photo={sender.photo} name={sender.name} size={27} /><div><div className="bubble">{(message.mediaUrl || message.mediaHidden) && <MediaBubble message={message} conversationKey={selected.key} />}{message.message && <p>{message.message}</p>}<div className="message-meta">{timeAgo(message.time)} {index === messages.length - 1 && <strong>{byFake ? "Waiting for member" : "Needs reply"}</strong>}</div></div></div></div>; }) : <div className="empty-state"><MessageSquare size={25} /><strong>No messages in this conversation</strong><span>The connected source returned an empty thread.</span></div>}</div>
         <div className="composer">{suggestions.length > 0 && <div className="canned-row">{suggestions.map((suggestion) => <button key={suggestion} className="canned" onClick={() => setDraft(suggestion)}>{suggestion}</button>)}</div>}{media && <div className="media-pending"><span>{media.type} attached</span><button className="icon-button" onClick={() => { URL.revokeObjectURL(media.preview); setMedia(null); }} aria-label="Remove attachment"><X size={14} /></button></div>}<div className="composer-row"><textarea value={draft} onChange={(event) => setDraft(event.target.value)} onKeyDown={keyDown} onCopy={(event) => { if (!isAdmin) event.preventDefault(); }} onCut={(event) => { if (!isAdmin) event.preventDefault(); }} onPaste={(event) => { if (!isAdmin) event.preventDefault(); }} onDrop={(event) => { if (!isAdmin) event.preventDefault(); }} placeholder={lockedByMe ? "Write a thoughtful reply…" : "Lock this conversation before replying"} disabled={!lockedByMe || sending} aria-label="Reply message" /><div className="composer-tools"><input ref={inputRef} type="file" accept="image/*,video/*,audio/*" hidden onChange={handleFile} /><button className="icon-button" onClick={() => inputRef.current?.click()} disabled={!lockedByMe || sending} aria-label="Attach media"><Paperclip size={16} /></button><button className="button primary" onClick={send} disabled={!canSend || sending}><Send size={14} /> {sending ? "Sending…" : "Send"}</button></div></div><div className={`reply-counter ${meaningful > 0 && meaningful < MIN_REPLY_CHARS ? "short" : ""}`}>{`${meaningful}/${MIN_REPLY_CHARS} non-space characters required`} · Include a relevant follow-up question · Enter to send, Shift+Enter for a new line</div></div>
       </section>
         <aside className="panel conversation-side">

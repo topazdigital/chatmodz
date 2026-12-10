@@ -2305,3 +2305,34 @@ body { color: var(--ink); }
   .team-message { max-width: 92%; }
 }
 
+/* Phone-first public pages: the landing page, application, and privacy notice
+   work on every device. Only the signed-in operator desk needs a laptop. */
+.landing-device-note { flex-wrap: wrap; }
+.laptop-gate .auth-links { margin-top: 14px; }
+@media (max-width: 560px) {
+  .landing-nav { flex-wrap: wrap; gap: 10px; padding: 16px 0; }
+  .landing-nav .brand-mark { font-size: 18px; }
+  .landing-nav-actions { width: 100%; gap: 8px; }
+  .landing-nav-actions .button { flex: 1 1 0; justify-content: center; padding-left: 10px; padding-right: 10px; font-size: 12px; }
+  .landing-main, .landing-nav, .landing-footer { width: calc(100% - 32px); }
+  .landing-hero { padding: 44px 0 54px; }
+  .landing-hero h1 { font-size: clamp(34px, 12vw, 52px); letter-spacing: -.055em; }
+  .landing-hero p { font-size: 15px; line-height: 1.55; }
+  .landing-actions { gap: 12px; margin-top: 24px; }
+  .landing-actions .button { width: 100%; justify-content: center; }
+  .landing-device-note { font-size: 11px; line-height: 1.5; }
+  .landing-statement { padding: 24px 0 40px; }
+  .landing-grid { padding-bottom: 28px; }
+  .landing-grid article { padding: 18px 0; }
+  .landing-earnings { padding: 24px 0 44px; }
+  .landing-contact { padding: 26px 0 44px; }
+  .landing-contact .button { width: 100%; justify-content: center; }
+  .auth-page { padding: 18px 14px 30px; }
+  .auth-card { padding: 22px 18px; }
+  .auth-card h1 { font-size: 26px; }
+  .application-card { padding: 22px 18px; }
+}
+@media (max-width: 560px) {
+  .auth-card .brand-mark { display: block; margin-bottom: 12px; }
+  .auth-card .eyebrow { display: inline-flex; }
+}

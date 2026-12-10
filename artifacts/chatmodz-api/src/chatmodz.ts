@@ -4,6 +4,19 @@ import crypto from "node:crypto"
 import bcrypt from "bcrypt"
 import jwt from "jsonwebtoken"
 import webpush from "web-push"
+import {
+  activationCodeIssuedEmail,
+  applicationApprovedEmail,
+  applicationReceivedEmail,
+  applicationRejectedEmail,
+  mailSettings,
+  mailerStatus,
+  passwordResetEmail,
+  sendMail,
+  testEmail,
+  trainingApprovedEmail,
+  verifyMailer,
+} from "./mailer.js"
 
 const router = Router()
 const LOCK_MINUTES = 10
@@ -18,6 +31,29 @@ const SIGNATURE_WINDOW_MS = 5 * 60 * 1000
 const MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024
 const MAX_PROFILE_GALLERY_ITEMS = 8
 const MAX_PROFILE_TEXT_LENGTH = 1000
+const MAX_APPLICATION_EXPERIENCE = 4000
+const PASSWORD_RESET_MINUTES = 60
+
+const rateLimitBuckets = new Map<string, { count: number; resetAt: number }>()
+
+function rateLimited(req: Request, res: Response, bucket: string, limit: number, windowMs: number) {
+  const now = Date.now()
+  const identifier = `${bucket}:${req.ip || "unknown"}`
+  if (rateLimitBuckets.size > 5000) {
+    for (const [key, entry] of rateLimitBuckets) if (entry.resetAt <= now) rateLimitBuckets.delete(key)
+  }
+  const entry = rateLimitBuckets.get(identifier)
+  if (!entry || entry.resetAt <= now) {
+    rateLimitBuckets.set(identifier, { count: 1, resetAt: now + windowMs })
+    return false
+  }
+  entry.count += 1
+  if (entry.count > limit) {
+    res.status(429).json({ error: "Too many requests. Please try again later." })
+    return true
+  }
+  return false
+}
 
 type ProfileDetails = {
   location?: string
@@ -231,6 +267,23 @@ async function ensureConversationNoteHistory() {
   `)
 }
 
+async function ensurePasswordResetTable() {
+  await query(`
+    CREATE TABLE IF NOT EXISTS operator_password_resets (
+      id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+      operator_id BIGINT UNSIGNED NOT NULL,
+      token_hash CHAR(64) NOT NULL,
+      expires_at DATETIME NOT NULL,
+      used_at TIMESTAMP NULL DEFAULT NULL,
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (id),
+      UNIQUE KEY password_resets_token_unique (token_hash),
+      KEY password_resets_operator_idx (operator_id, created_at),
+      CONSTRAINT password_resets_operator_fk FOREIGN KEY (operator_id) REFERENCES operators (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+  `)
+}
+
 async function ensureAssessmentTables() {
   await query(`
     CREATE TABLE IF NOT EXISTS operator_assessments (
@@ -293,6 +346,7 @@ export async function initializeChatmodz() {
       await ensureBootstrapAdmin()
     }
     await ensureAssessmentTables()
+    await ensurePasswordResetTable()
     await ensureConversationColumns()
     await ensureConversationNoteHistory()
     void ensurePerformanceIndexes()
@@ -836,9 +890,16 @@ router.get("/profile-photo", requireChatmodzAuth, requireApprovedOperator, async
 })
 
 router.post("/applications", async (req, res) => {
+  if (rateLimited(req, res, "apply", 10, 60 * 60 * 1000)) return
   const { fullName, email, location, experience } = req.body || {}
   if (!String(fullName || "").trim() || !String(email || "").includes("@")) {
     return res.status(400).json({ error: "Full name and a valid email are required" })
+  }
+  if (String(fullName).trim().length > 160 || String(email).trim().length > 255 || String(location || "").trim().length > 160) {
+    return res.status(400).json({ error: "One of the application fields is too long" })
+  }
+  if (String(experience || "").trim().length > MAX_APPLICATION_EXPERIENCE) {
+    return res.status(400).json({ error: `Keep the experience field under ${MAX_APPLICATION_EXPERIENCE} characters` })
   }
   if (isDemoMode()) {
     const application = {
@@ -851,6 +912,8 @@ router.post("/applications", async (req, res) => {
       created_at: new Date().toISOString(),
     }
     demoApplications.push(application)
+    const settings = mailSettings()
+    if (settings) void sendMail({ to: application.email, ...applicationReceivedEmail(application.full_name, settings.appUrl) })
     return res.status(201).json({ submitted: true, demo: true })
   }
   try {
@@ -859,6 +922,22 @@ router.post("/applications", async (req, res) => {
       [String(fullName).trim(), String(email).trim().toLowerCase(), String(location || "").trim() || null, String(experience || "").trim() || null],
     )
     res.status(201).json({ submitted: true })
+    const settings = mailSettings()
+    if (settings) {
+      const operatorEmail = String(email).trim().toLowerCase()
+      const operatorName = String(fullName).trim()
+      void sendMail({ to: operatorEmail, ...applicationReceivedEmail(operatorName, settings.appUrl) })
+        .catch((error) => console.error("[Chatmodz] Applicant confirmation email failed:", error))
+      const adminEmail = String(process.env.CHATMODZ_ADMIN_EMAIL || "").trim().toLowerCase()
+      if (adminEmail.includes("@")) {
+        void sendMail({
+          to: adminEmail,
+          subject: `New operator application: ${operatorName}`,
+          text: `${operatorName} (${operatorEmail}) applied. Location: ${String(location || "not given").trim()}. Review it in the control room: ${settings.appUrl}/admin`,
+          html: `<p style="font-family:Inter,Arial,sans-serif;font-size:15px;line-height:24px"><strong>${operatorName}</strong> (${operatorEmail}) applied to operate.</p><p style="font-family:Inter,Arial,sans-serif;font-size:15px;line-height:24px">Location: ${String(location || "not given").trim()}</p><p style="font-family:Inter,Arial,sans-serif;font-size:15px;line-height:24px"><a href="${settings.appUrl}/admin">Review the application</a></p>`,
+        }).catch((error) => console.error("[Chatmodz] Admin application alert failed:", error))
+      }
+    }
   } catch (error: any) {
     if (failConfiguration(res, error)) return
     if (error?.code === "ER_DUP_ENTRY") return res.status(409).json({ error: "An application with this email already exists" })
@@ -867,6 +946,7 @@ router.post("/applications", async (req, res) => {
 })
 
 router.post("/auth/login", async (req, res) => {
+  if (rateLimited(req, res, "login", 30, 15 * 60 * 1000)) return
   const identifier = String(req.body?.identifier || req.body?.email || "").trim().toLowerCase()
   const password = String(req.body?.password || "")
   if (!identifier || !password) return res.status(400).json({ error: "Email and password are required" })
@@ -928,6 +1008,69 @@ router.post("/auth/activate", async (req, res) => {
 
 router.get("/auth/me", requireChatmodzAuth, (req, res) => res.json(publicOperator(req.chatmodzOperator!)))
 router.post("/auth/logout", requireChatmodzAuth, (_req, res) => res.json({ success: true }))
+
+router.post("/auth/forgot-password", async (req, res) => {
+  if (rateLimited(req, res, "forgot", 5, 15 * 60 * 1000)) return
+  const email = String(req.body?.email || "").trim().toLowerCase()
+  if (!email.includes("@")) return res.status(400).json({ error: "Enter the email address you applied with." })
+  const settings = mailSettings()
+  if (!settings) return res.status(503).json({ error: "Password reset is not available right now. Contact the operations team." })
+  try {
+    if (isDemoMode()) return res.json({ submitted: true, demo: true })
+    const rows = await query<any>("SELECT id, full_name, email FROM operators WHERE email = ? LIMIT 1", [email])
+    const operator = rows[0]
+    if (operator) {
+      const token = crypto.randomBytes(32).toString("base64url")
+      await query("UPDATE operator_password_resets SET used_at = NOW() WHERE operator_id = ? AND used_at IS NULL", [operator.id])
+      await query(
+        "INSERT INTO operator_password_resets (operator_id, token_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL ? MINUTE))",
+        [operator.id, sha256(token), PASSWORD_RESET_MINUTES],
+      )
+      const result = await sendMail({ to: operator.email, ...passwordResetEmail(operator.full_name, token, PASSWORD_RESET_MINUTES, settings.appUrl) })
+      if (!result.sent) {
+        console.error("[Chatmodz] Password reset email failed:", result.error)
+        return res.status(502).json({ error: "The reset email could not be sent. Contact the operations team." })
+      }
+      await query(
+        "INSERT INTO audit_log (actor_operator_id, action, entity_type, entity_id, metadata_json) VALUES (NULL, 'request_password_reset', 'operator', ?, NULL)",
+        [operator.id],
+      ).catch(() => undefined)
+    }
+    res.json({ submitted: true })
+  } catch (error) {
+    if (!failConfiguration(res, error)) res.status(500).json({ error: "Password reset is unavailable" })
+  }
+})
+
+router.post("/auth/reset-password", async (req, res) => {
+  if (rateLimited(req, res, "reset", 10, 15 * 60 * 1000)) return
+  const token = String(req.body?.token || "").trim()
+  const password = String(req.body?.password || "")
+  if (token.length < 20) return res.status(400).json({ error: "This reset link is not valid." })
+  if (password.length < 10) return res.status(400).json({ error: "Use a password of at least 10 characters." })
+  if (isDemoMode()) return res.status(400).json({ error: "Password reset is not available in demo mode." })
+  try {
+    const rows = await query<any>(
+      `SELECT r.id AS reset_id, o.id AS operator_id, o.status AS operator_status FROM operator_password_resets r
+       JOIN operators o ON o.id = r.operator_id
+       WHERE r.token_hash = ? AND r.used_at IS NULL AND r.expires_at > NOW() LIMIT 1`,
+      [sha256(token)],
+    )
+    const record = rows[0]
+    if (!record) return res.status(400).json({ error: "This reset link is invalid or has expired. Request a new one." })
+    if (!["active", "training"].includes(String(record.operator_status))) {
+      return res.status(403).json({ error: "This account is not active. Contact the operations team." })
+    }
+    const passwordHash = await bcrypt.hash(password, 12)
+    await withTransaction(async (connection) => {
+      await connection.execute("UPDATE operators SET password_hash = ? WHERE id = ?", [passwordHash, record.operator_id])
+      await connection.execute("UPDATE operator_password_resets SET used_at = NOW() WHERE id = ?", [record.reset_id])
+    })
+    res.json({ reset: true })
+  } catch (error) {
+    if (!failConfiguration(res, error)) res.status(500).json({ error: "Password reset failed" })
+  }
+})
 
 router.get("/training", requireChatmodzAuth, requireChatmodzOperator, async (req, res) => {
   if (req.chatmodzOperator!.role !== "operator") return res.status(403).json({ error: "Operator training is only available to operators" })
@@ -1192,6 +1335,16 @@ router.post("/assessments/:id/decision", requireChatmodzAuth, requireChatmodzRec
       )
     })
     res.json({ decided: true, status: approved ? "approved" : "rejected" })
+    if (approved) {
+      const settings = mailSettings()
+      if (settings) {
+        const rows = await query<any>("SELECT full_name, email FROM operators WHERE id = ? LIMIT 1", [Number(assessment.operator_id)])
+        if (rows[0]?.email) {
+          void sendMail({ to: rows[0].email, ...trainingApprovedEmail(rows[0].full_name, settings.appUrl) })
+            .catch((error) => console.error("[Chatmodz] Training approval email failed:", error))
+        }
+      }
+    }
   } catch (error) {
     if (!failConfiguration(res, error)) res.status(500).json({ error: "Assessment decision could not be saved" })
   }
@@ -1862,6 +2015,20 @@ router.get("/admin/applications", requireChatmodzAuth, requireChatmodzAdmin, asy
 
 router.post("/admin/applications/:id/approve", requireChatmodzAuth, requireChatmodzAdmin, async (req, res) => {
   const applicationId = Number(req.params.id)
+  if (isDemoMode()) {
+    const application = demoApplications.find((item) => Number(item.id) === applicationId)
+    if (!application) return res.status(404).json({ error: "Application not found" })
+    if (application.status !== "pending") return res.status(409).json({ error: "This application has already been reviewed. Use the activation-code action to issue a replacement." })
+    application.status = "approved"
+    return res.json({
+      approved: true,
+      activationCode: `cmz-${crypto.randomBytes(18).toString("base64url")}`,
+      expiresInHours: 72,
+      emailSent: false,
+      emailError: "Demo mode keeps applications in memory and does not send email.",
+      demo: true,
+    })
+  }
   try {
     const applications = await query<any>("SELECT * FROM operator_applications WHERE id = ? LIMIT 1", [applicationId])
     const application = applications[0]
@@ -1877,8 +2044,16 @@ router.post("/admin/applications/:id/approve", requireChatmodzAuth, requireChatm
       const operatorId = Number(created[0].insertId)
       await connection.execute("INSERT INTO operator_activation_codes (operator_id, code_hash, expires_at) VALUES (?, ?, DATE_ADD(NOW(), INTERVAL 72 HOUR))", [operatorId, sha256(activationCode)])
       await connection.execute("UPDATE operator_applications SET status = 'approved', reviewed_by = ?, reviewed_at = NOW() WHERE id = ?", [req.chatmodzOperator!.id, applicationId])
+      await connection.execute(
+        "INSERT INTO audit_log (actor_operator_id, action, entity_type, entity_id, metadata_json) VALUES (?, 'approve_operator_application', 'operator_application', ?, ?)",
+        [req.chatmodzOperator!.id, applicationId, JSON.stringify({ operatorId })],
+      )
     })
-    res.json({ approved: true, activationCode, expiresInHours: 72 })
+    const settings = mailSettings()
+    const delivery = settings
+      ? await sendMail({ to: application.email, ...applicationApprovedEmail(application.full_name, activationCode, 72, settings.appUrl) })
+      : { sent: false, error: "Email is not configured", skipped: true }
+    res.json({ approved: true, activationCode, expiresInHours: 72, emailSent: delivery.sent, emailError: delivery.error || null })
   } catch (error: any) {
     if (failConfiguration(res, error)) return
     res.status(500).json({ error: "Could not approve application" })
@@ -1888,6 +2063,17 @@ router.post("/admin/applications/:id/approve", requireChatmodzAuth, requireChatm
 router.post("/admin/applications/:id/activation-code", requireChatmodzAuth, requireChatmodzAdmin, async (req, res) => {
   const applicationId = Number(req.params.id)
   if (!Number.isSafeInteger(applicationId) || applicationId < 1) return res.status(400).json({ error: "Invalid application" })
+  if (isDemoMode()) {
+    const application = demoApplications.find((item) => Number(item.id) === applicationId)
+    if (!application) return res.status(404).json({ error: "Application not found" })
+    return res.json({
+      activationCode: `cmz-${crypto.randomBytes(18).toString("base64url")}`,
+      expiresInHours: 72,
+      emailSent: false,
+      emailError: "Demo mode keeps applications in memory and does not send email.",
+      demo: true,
+    })
+  }
   const activationCode = `cmz-${crypto.randomBytes(18).toString("base64url")}`
   const placeholderPasswordHash = await bcrypt.hash(crypto.randomBytes(32).toString("hex"), 12)
   try {
@@ -1935,7 +2121,11 @@ router.post("/admin/applications/:id/activation-code", requireChatmodzAuth, requ
         [req.chatmodzOperator!.id, operatorId, JSON.stringify({ applicationId })],
       )
     })
-    res.json({ activationCode, expiresInHours: 72 })
+    const settings = mailSettings()
+    const delivery = settings
+      ? await sendMail({ to: application.email, ...activationCodeIssuedEmail(application.full_name, activationCode, 72, settings.appUrl) })
+      : { sent: false, error: "Email is not configured", skipped: true }
+    res.json({ activationCode, expiresInHours: 72, emailSent: delivery.sent, emailError: delivery.error || null })
   } catch (error) {
     if (error instanceof AdminActionError) return res.status(error.statusCode).json({ error: error.message })
     if (!failConfiguration(res, error)) res.status(500).json({ error: "Could not issue a replacement activation code" })
@@ -2022,10 +2212,38 @@ router.delete("/admin/applications/:id", requireChatmodzAuth, requireChatmodzAdm
 })
 
 router.post("/admin/applications/:id/reject", requireChatmodzAuth, requireChatmodzAdmin, async (req, res) => {
+  if (isDemoMode()) {
+    const application = demoApplications.find((item) => Number(item.id) === Number(req.params.id))
+    if (!application) return res.status(404).json({ error: "Application not found" })
+    application.status = "rejected"
+    return res.json({ rejected: true, emailSent: false, emailError: "Demo mode keeps applications in memory and does not send email.", demo: true })
+  }
   try {
-    await query("UPDATE operator_applications SET status = 'rejected', reviewed_by = ?, reviewed_at = NOW() WHERE id = ?", [req.chatmodzOperator!.id, Number(req.params.id)])
-    res.json({ rejected: true })
+    const rows = await query<any>("SELECT id, full_name, email, status FROM operator_applications WHERE id = ? LIMIT 1", [Number(req.params.id)])
+    const application = rows[0]
+    if (!application) return res.status(404).json({ error: "Application not found" })
+    await query("UPDATE operator_applications SET status = 'rejected', reviewed_by = ?, reviewed_at = NOW() WHERE id = ?", [req.chatmodzOperator!.id, application.id])
+    const settings = mailSettings()
+    const delivery = settings && application.status !== "rejected"
+      ? await sendMail({ to: application.email, ...applicationRejectedEmail(application.full_name, settings.appUrl) })
+      : { sent: false, error: null }
+    res.json({ rejected: true, emailSent: delivery.sent, emailError: delivery.error || null })
   } catch (error) { if (!failConfiguration(res, error)) res.status(500).json({ error: "Could not reject application" }) }
+})
+
+router.get("/admin/email", requireChatmodzAuth, requireChatmodzAdmin, (_req, res) => res.json(mailerStatus()))
+
+router.post("/admin/email/test", requireChatmodzAuth, requireChatmodzAdmin, async (req, res) => {
+  if (rateLimited(req, res, "mail-test", 10, 10 * 60 * 1000)) return
+  const settings = mailSettings()
+  if (!settings) return res.status(400).json({ error: "Email is not configured. Add the SMTP environment variables, then restart the API.", status: mailerStatus() })
+  const to = String(req.body?.to || req.chatmodzOperator?.email || "").trim()
+  if (!to.includes("@")) return res.status(400).json({ error: "Enter a valid test address." })
+  const verified = await verifyMailer()
+  if (!verified.sent) return res.status(400).json({ error: `The mail server refused the connection: ${verified.error}`, status: mailerStatus() })
+  const delivery = await sendMail({ to, ...testEmail(settings.appUrl) })
+  if (!delivery.sent) return res.status(400).json({ error: `The test email failed: ${delivery.error}`, status: mailerStatus() })
+  res.json({ sent: true, to, status: mailerStatus() })
 })
 
 router.get("/admin/operators", requireChatmodzAuth, requireChatmodzAdmin, async (_req, res) => {

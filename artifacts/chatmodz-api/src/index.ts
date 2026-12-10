@@ -4,6 +4,8 @@ import http from "node:http"
 import chatmodzRouter, { initializeChatmodz } from "./chatmodz.js"
 
 const app = express()
+// Apache runs in front of this process, so read the client address from the proxy headers.
+app.set("trust proxy", true)
 app.use(cors())
 app.use(express.json({ verify: (req, _res, buffer) => { (req as any).rawBody = Buffer.from(buffer) } }))
 app.use("/api/chatmodz", chatmodzRouter)

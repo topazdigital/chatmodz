@@ -100,6 +100,19 @@ CREATE TABLE IF NOT EXISTS operator_activation_codes (
   CONSTRAINT activation_operator_fk FOREIGN KEY (operator_id) REFERENCES operators (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS operator_password_resets (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  operator_id BIGINT UNSIGNED NOT NULL,
+  token_hash CHAR(64) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  used_at TIMESTAMP NULL DEFAULT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY password_resets_token_unique (token_hash),
+  KEY password_resets_operator_idx (operator_id, created_at),
+  CONSTRAINT password_resets_operator_fk FOREIGN KEY (operator_id) REFERENCES operators (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS operator_assessments (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
   operator_id BIGINT UNSIGNED NOT NULL,

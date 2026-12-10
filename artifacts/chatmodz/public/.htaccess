@@ -2,6 +2,11 @@
   RewriteEngine On
   RewriteBase /
 
+  # One public address only: https on the bare domain.
+  RewriteCond %{HTTPS} !=on [OR]
+  RewriteCond %{HTTP_HOST} ^www\. [NC]
+  RewriteRule ^ https://chatmodz.com%{REQUEST_URI} [R=301,L]
+
   # Let Apache serve existing assets and directories directly.
   RewriteCond %{REQUEST_FILENAME} -f [OR]
   RewriteCond %{REQUEST_FILENAME} -d
@@ -10,4 +15,11 @@
   # Client-side routes (login, apply, admin, conversation, etc.) need the
   # React entry point instead of a server-side 404.
   RewriteRule ^ index.html [L]
+</IfModule>
+
+<IfModule mod_headers.c>
+  # The app shell must be revalidated so new builds reach visitors quickly.
+  <FilesMatch "index\.html$">
+    Header set Cache-Control "no-cache, must-revalidate"
+  </FilesMatch>
 </IfModule>

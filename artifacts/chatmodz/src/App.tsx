@@ -45,6 +45,61 @@ import NotFound from "@/pages/not-found";
 const queryClient = new QueryClient();
 const MIN_REPLY_CHARS = 75;
 
+const SITE_URL = "https://chatmodz.com";
+const SITE_TITLE = "Chatmodz | Remote Chat Operator Jobs & Conversation Operations";
+const SITE_DESCRIPTION = "Find remote chat operator work with Chatmodz. Join a focused conversation operations team, grow through clear operator levels, and earn per delivered message.";
+
+type PageMeta = { title: string; description: string; canonicalPath: string; index: boolean };
+
+const PAGE_META: Record<string, PageMeta> = {
+  "/": { title: SITE_TITLE, description: SITE_DESCRIPTION, canonicalPath: "/", index: true },
+  "/welcome": { title: SITE_TITLE, description: SITE_DESCRIPTION, canonicalPath: "/", index: true },
+  "/apply": { title: "Apply to operate | Chatmodz", description: "Apply to work as a remote chat operator with Chatmodz. Approved operators get training access and a one-time activation code by email.", canonicalPath: "/apply", index: true },
+  "/privacy": { title: "Privacy notice | Chatmodz", description: "How Chatmodz collects, uses, and protects applicant and operator data.", canonicalPath: "/privacy", index: true },
+  "/login": { title: "Operator sign in | Chatmodz", description: "Secure sign in for approved Chatmodz operators.", canonicalPath: "/login", index: false },
+  "/activate": { title: "Activate your operator account | Chatmodz", description: "Set your Chatmodz operator password with your one-time activation code.", canonicalPath: "/activate", index: false },
+  "/forgot-password": { title: "Reset your password | Chatmodz", description: "Request a Chatmodz password reset link by email.", canonicalPath: "/forgot-password", index: false },
+  "/reset-password": { title: "Choose a new password | Chatmodz", description: "Set a new password for your Chatmodz operator account.", canonicalPath: "/reset-password", index: false },
+};
+
+function setMetaTag(attribute: "name" | "property", key: string, content: string) {
+  let tag = document.head.querySelector<HTMLMetaElement>(`meta[${attribute}="${key}"]`);
+  if (!tag) {
+    tag = document.createElement("meta");
+    tag.setAttribute(attribute, key);
+    document.head.appendChild(tag);
+  }
+  tag.setAttribute("content", content);
+}
+
+function SeoHead() {
+  const [location] = useLocation();
+  useEffect(() => {
+    const path = location.split("?")[0] || "/";
+    const meta = PAGE_META[path] || {
+      title: "Chatmodz operator workspace",
+      description: "Private Chatmodz operator workspace. Sign in to continue.",
+      canonicalPath: path,
+      index: false,
+    };
+    const canonical = `${SITE_URL}${meta.canonicalPath === "/" ? "/" : meta.canonicalPath}`;
+    document.title = meta.title;
+    setMetaTag("name", "description", meta.description);
+    setMetaTag("name", "robots", meta.index ? "index, follow, max-image-preview:large" : "noindex, nofollow");
+    setMetaTag("property", "og:title", meta.title);
+    setMetaTag("property", "og:description", meta.description);
+    setMetaTag("property", "og:url", canonical);
+    let link = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]');
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "canonical";
+      document.head.appendChild(link);
+    }
+    link.href = canonical;
+  }, [location]);
+  return null;
+}
+
 type AuthUser = {
   id: number;
   name: string;
@@ -360,7 +415,7 @@ function LandingPage() {
        </section>
       <section className="landing-contact" id="contact"><div><div className="eyebrow">Work with us</div><h2>Have the patience, empathy, and words to make a conversation better?</h2></div><Link className="button primary" href="/apply">Apply to operate <ChevronRight size={15} /></Link></section>
     </main>
-    <footer className="landing-footer"><span>Chatmodz</span><span>People, process, and technology in conversation.</span></footer>
+    <footer className="landing-footer"><span>Chatmodz</span><span>People, process, and technology in conversation.</span><Link href="/privacy" className="auth-back">Privacy notice</Link></footer>
   </div>;
 }
 
@@ -400,7 +455,7 @@ function LoginPage() {
         {error && <div className="auth-error"><AlertTriangle size={14} />{error}</div>}
         <button className="button primary auth-submit" disabled={submitting}>{submitting ? "Signing in…" : "Sign in"} <ChevronRight size={15} /></button>
       </form>
-      <div className="auth-links"><Link href="/activate" className="auth-back">Have an activation code? Set your password</Link><Link href="/apply" className="auth-back">Apply to become an operator</Link><Link href="/welcome" className="auth-back"><ChevronLeft size={14} /> Back to Chatmodz</Link></div>
+              <div className="auth-links"><Link href="/forgot-password" className="auth-back">Forgot your password?</Link><Link href="/activate" className="auth-back">Have an activation code? Set your password</Link><Link href="/apply" className="auth-back">Apply to become an operator</Link><Link href="/welcome" className="auth-back"><ChevronLeft size={14} /> Back to Chatmodz</Link></div>
     </div>
   </div>;
 }
@@ -467,6 +522,120 @@ function ActivationPage() {
   </div>;
 }
 
+function ForgotPasswordPage() {
+  const [email, setEmail] = useState("");
+  const [sent, setSent] = useState(false);
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
+    setSubmitting(true);
+    try {
+      const response = await fetch("/api/chatmodz/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Could not send the reset email");
+      setSent(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not send the reset email");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  return <div className="auth-page"><div className="auth-card"><Logo />
+    <div className="eyebrow">Account recovery</div>
+    <h1>Reset your password.</h1>
+    {sent ? <div className="application-success">
+      <ShieldCheck size={24} />
+      <strong>Check your email.</strong>
+      <span>If an operator account uses that address, a reset link is on the way. The link works once and stops after 60 minutes.</span>
+      <Link href="/login" className="button primary">Back to sign in</Link>
+    </div> : <>
+      <p>Enter the email you applied with. We will send a link that lets you choose a new password.</p>
+      <form onSubmit={submit} className="auth-form">
+        <label htmlFor="reset-email">Operator email</label>
+        <input id="reset-email" className="form-field" type="email" value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="username" required />
+        {error && <div className="auth-error"><AlertTriangle size={14} />{error}</div>}
+        <button className="button primary auth-submit" disabled={submitting}>{submitting ? "Sending…" : "Send reset link"} <ChevronRight size={15} /></button>
+      </form>
+      <div className="auth-links"><Link href="/login" className="auth-back">Back to sign in</Link><Link href="/welcome" className="auth-back"><ChevronLeft size={14} /> Back to Chatmodz</Link></div>
+    </>}
+  </div></div>;
+}
+
+function ResetPasswordPage() {
+  const [, setLocation] = useLocation();
+  const token = useMemo(() => new URLSearchParams(window.location.search).get("token") || "", []);
+  const [password, setPassword] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [error, setError] = useState("");
+  const [done, setDone] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setError("");
+    if (password !== confirmation) return setError("The passwords do not match.");
+    setSubmitting(true);
+    try {
+      const response = await fetch("/api/chatmodz/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, password }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || "Could not set the new password");
+      setDone(true);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not set the new password");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+  return <div className="auth-page"><div className="auth-card"><Logo />
+    <div className="eyebrow">Account recovery</div>
+    <h1>Choose a new password.</h1>
+    {!token ? <div className="application-success">
+      <AlertTriangle size={24} />
+      <strong>This link is incomplete.</strong>
+      <span>Open the link from your reset email, or request a new one.</span>
+      <Link href="/forgot-password" className="button primary">Request a new link</Link>
+    </div> : done ? <div className="application-success">
+      <ShieldCheck size={24} />
+      <strong>Password saved.</strong>
+      <span>Sign in with your email address and the new password.</span>
+      <button className="button primary" type="button" onClick={() => setLocation("/login")}>Continue to sign in <ChevronRight size={15} /></button>
+    </div> : <>
+      <p>Use at least 10 characters. This replaces your current password straight away.</p>
+      <form onSubmit={submit} className="auth-form">
+        <label htmlFor="new-password-reset">New password</label>
+        <input id="new-password-reset" className="form-field" type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="new-password" minLength={10} required />
+        <label htmlFor="confirm-password-reset">Confirm password</label>
+        <input id="confirm-password-reset" className="form-field" type="password" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} autoComplete="new-password" minLength={10} required />
+        {error && <div className="auth-error"><AlertTriangle size={14} />{error}</div>}
+        <button className="button primary auth-submit" disabled={submitting}>{submitting ? "Saving…" : "Save new password"} <ChevronRight size={15} /></button>
+      </form>
+      <div className="auth-links"><Link href="/forgot-password" className="auth-back">Request another link</Link><Link href="/login" className="auth-back">Back to sign in</Link></div>
+    </>}
+  </div></div>;
+}
+
+function PrivacyPage() {
+  return <div className="auth-page"><div className="auth-card application-card"><Logo />
+    <div className="eyebrow">Legal</div>
+    <h1>Privacy notice</h1>
+    <p>Chatmodz collects the name, email address, location, and work experience you send with an application. We use these details only to review your application and to run your operator account.</p>
+    <p>We send email to your application address about your application, your account, and your password. We do not sell your details and we do not share them with advertisers.</p>
+    <p>We keep application records while your account is open. An operator can ask us to delete an unactivated application. Accounts with work history are kept for payment and safety records.</p>
+    <p>You can ask for a copy of your details or ask for a correction. Use the contact address that is on your application reply email.</p>
+    <p>This site uses a session token in your browser to keep you signed in. We do not set advertising cookies.</p>
+    <div className="auth-links"><Link href="/" className="auth-back"><ChevronLeft size={14} /> Back to Chatmodz</Link><Link href="/apply" className="auth-back">Apply to operate</Link></div>
+  </div></div>;
+}
+
 function ApplyPage() {
   const [form, setForm] = useState({ fullName: "", email: "", location: "", experience: "" });
   const [submitted, setSubmitted] = useState(false);
@@ -491,7 +660,7 @@ function ApplyPage() {
       setSubmitting(false);
     }
   };
-  return <div className="auth-page"><div className="auth-card application-card"><Logo /><div className="eyebrow">Join the operations team</div><h1>Apply to operate.</h1>{submitted ? <div className="application-success"><ShieldCheck size={24} /><strong>Application received.</strong><span>Our operations team will review your details and contact you if the next training cohort is a fit.</span><Link href="/welcome" className="button primary">Back to Chatmodz</Link></div> : <><p>Tell us about your communication experience. Approved operators receive a one-time activation code and training access.</p><form onSubmit={submit} className="auth-form"><label htmlFor="fullName">Full name</label><input id="fullName" className="form-field" value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} required /><label htmlFor="applicationEmail">Email address</label><input id="applicationEmail" className="form-field" type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required /><label htmlFor="location">Location</label><input id="location" className="form-field" value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value })} /><label htmlFor="experience">Relevant experience</label><textarea id="experience" className="form-field application-textarea" value={form.experience} onChange={(event) => setForm({ ...form, experience: event.target.value })} placeholder="Customer support, community moderation, writing, or relationship-focused work…" /><span className="tiny-text">Do not include member or source-site credentials.</span>{error && <div className="auth-error"><AlertTriangle size={14} />{error}</div>}<button className="button primary auth-submit" disabled={submitting}>{submitting ? "Submitting…" : "Submit application"} <ChevronRight size={15} /></button></form><Link href="/welcome" className="auth-back"><ChevronLeft size={14} /> Back to Chatmodz</Link></>}</div></div>;
+  return <div className="auth-page"><div className="auth-card application-card"><Logo /><div className="eyebrow">Join the operations team</div><h1>Apply to operate.</h1>{submitted ? <div className="application-success"><ShieldCheck size={24} /><strong>Application received.</strong><span>Our operations team will review your details. We sent a confirmation to your email address. Approved operators receive an activation code by email.</span><Link href="/welcome" className="button primary">Back to Chatmodz</Link></div> : <><p>Tell us about your communication experience. Approved operators receive a one-time activation code by email, then training access.</p><form onSubmit={submit} className="auth-form"><label htmlFor="fullName">Full name</label><input id="fullName" className="form-field" value={form.fullName} onChange={(event) => setForm({ ...form, fullName: event.target.value })} required /><label htmlFor="applicationEmail">Email address</label><input id="applicationEmail" className="form-field" type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} required /><label htmlFor="location">Location</label><input id="location" className="form-field" value={form.location} onChange={(event) => setForm({ ...form, location: event.target.value })} /><label htmlFor="experience">Relevant experience</label><textarea id="experience" className="form-field application-textarea" value={form.experience} onChange={(event) => setForm({ ...form, experience: event.target.value })} placeholder="Customer support, community moderation, writing, or relationship-focused work…" /><span className="tiny-text">Do not include member or source-site credentials.</span>{error && <div className="auth-error"><AlertTriangle size={14} />{error}</div>}<button className="button primary auth-submit" disabled={submitting}>{submitting ? "Submitting…" : "Submit application"} <ChevronRight size={15} /></button></form><Link href="/welcome" className="auth-back"><ChevronLeft size={14} /> Back to Chatmodz</Link></>}</div></div>;
 }
 
 const navItems = [
@@ -1174,7 +1343,19 @@ type AdminData = {
   sites: any[];
   report: { summary?: any; byOperator?: any[]; bySite?: any[] };
 };
-type AdminTab = "applications" | "operators" | "sites" | "report" | "compensation";
+type MailStatus = {
+  configured: boolean;
+  host: string;
+  port: number | null;
+  secure: boolean;
+  from: string;
+  replyTo: string;
+  mailbox: string;
+  appUrl: string;
+  missing: string[];
+  environmentKeys: { key: string; purpose: string }[];
+};
+type AdminTab = "applications" | "operators" | "sites" | "report" | "compensation" | "email";
 type RecruiterOperator = {
   id: number;
   full_name: string;
@@ -1457,6 +1638,9 @@ function AdminPage() {
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState("");
   const [issuedActivation, setIssuedActivation] = useState<{ name: string; code: string; expiresInHours: number } | null>(null);
+  const [emailStatus, setEmailStatus] = useState<MailStatus | null>(null);
+  const [testAddress, setTestAddress] = useState("");
+  const [testing, setTesting] = useState(false);
   const load = useCallback(async (requestedTab: AdminTab = tab) => {
     if (!token || !isAdministrator) {
       setLoading(false);
@@ -1470,6 +1654,7 @@ function AdminPage() {
         sites: "/api/chatmodz/admin/sites",
         report: "/api/chatmodz/admin/report",
         compensation: "/api/chatmodz/admin/compensation",
+        email: "/api/chatmodz/admin/email",
       };
       const response = await authFetch(token, endpoint[requestedTab]);
       const result = await response.json().catch(() => ({}));
@@ -1479,6 +1664,7 @@ function AdminPage() {
       if (requestedTab === "sites") setData((current) => ({ ...current, sites: result.sites || [] }));
       if (requestedTab === "report") setData((current) => ({ ...current, report: result }));
       if (requestedTab === "compensation") setCompensation(result);
+      if (requestedTab === "email") setEmailStatus(result as MailStatus);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Administrator data could not be loaded");
     } finally {
@@ -1493,7 +1679,20 @@ function AdminPage() {
     if (!response.ok) throw new Error(result.error || "Action failed");
     return result;
   };
-  if ((tab as string) === "sites") return <Shell><div className="page"><div className="page-head"><div><div className="eyebrow">Administrator control room</div><h1 className="page-title">Operations admin</h1><p className="page-subtitle">Applications, operators, connected sites, delivery health, attribution, and operator earnings.</p></div><button className="button ghost compact" onClick={() => load()}><RefreshCw size={13} /> Refresh</button></div><div className="admin-tabs">{(["applications", "operators", "sites", "report", "compensation"] as const).map((item) => <button key={item} className={`filter-button ${tab === item ? "selected" : ""}`} onClick={() => setTab(item)}>{item === "applications" ? "Applications" : item === "operators" ? "Operators" : item === "sites" ? "Connected sites" : item === "report" ? "Reporting" : <><DollarSign size={13} /> Pay &amp; levels</>}</button>)}</div><SiteManagementPanel sites={data.sites} action={action} load={load} setNotice={setNotice} /><Toast message={notice} /></div></Shell>;
+  const sendTestEmail = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setTesting(true);
+    try {
+      const result: any = await action("/api/chatmodz/admin/email/test", "POST", { to: testAddress || user?.email });
+      setNotice(`Test email sent to ${result.to}. Check that mailbox.`);
+      if (result.status) setEmailStatus(result.status as MailStatus);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Test email failed");
+    } finally {
+      setTesting(false);
+    }
+  };
+  if ((tab as string) === "sites") return <Shell><div className="page"><div className="page-head"><div><div className="eyebrow">Administrator control room</div><h1 className="page-title">Operations admin</h1><p className="page-subtitle">Applications, operators, connected sites, delivery health, attribution, and operator earnings.</p></div><button className="button ghost compact" onClick={() => load()}><RefreshCw size={13} /> Refresh</button></div><div className="admin-tabs">{(["applications", "operators", "sites", "report", "compensation", "email"] as const).map((item) => <button key={item} className={`filter-button ${tab === item ? "selected" : ""}`} onClick={() => setTab(item)}>{item === "applications" ? "Applications" : item === "operators" ? "Operators" : item === "sites" ? "Connected sites" : item === "report" ? "Reporting" : item === "email" ? "Email settings" : <><DollarSign size={13} /> Pay &amp; levels</>}</button>)}</div><SiteManagementPanel sites={data.sites} action={action} load={load} setNotice={setNotice} /><Toast message={notice} /></div></Shell>;
   const approve = async (application: any) => {
     try {
       const result = await action(`/api/chatmodz/admin/applications/${application.id}/approve`);
@@ -1591,9 +1790,9 @@ function AdminPage() {
         <button className="button ghost compact" onClick={() => load()}><RefreshCw size={13} /> Refresh</button>
       </div>
       <div className="admin-tabs">
-        {(["applications", "operators", "sites", "report", "compensation"] as const).map((item) => (
+        {(["applications", "operators", "sites", "report", "compensation", "email"] as const).map((item) => (
           <button key={item} className={`filter-button ${tab === item ? "selected" : ""}`} onClick={() => setTab(item)}>
-            {item === "applications" ? "Applications" : item === "operators" ? "Operators" : item === "sites" ? "Connected sites" : item === "report" ? "Reporting" : <><DollarSign size={13} /> Pay &amp; levels</>}
+            {item === "applications" ? "Applications" : item === "operators" ? "Operators" : item === "sites" ? "Connected sites" : item === "report" ? "Reporting" : item === "email" ? "Email settings" : <><DollarSign size={13} /> Pay &amp; levels</>}
           </button>
         ))}
       </div>
@@ -1610,6 +1809,25 @@ function AdminPage() {
       </section>}
       {loading ? <div className="empty-state panel"><RefreshCw className="spin" size={25} /><strong>Loading administrator data</strong></div>
         : tab === "compensation" ? compensationView
+        : tab === "email" ? <section className="panel">
+          <div className="panel-head"><div><div className="panel-title">Email settings</div><div className="panel-kicker">Approval, activation, and password-reset emails use this mail server</div></div><StatusPill type={emailStatus?.configured ? "active" : "pending"}>{emailStatus?.configured ? "Configured" : "Not configured"}</StatusPill></div>
+          {emailStatus ? <div className="settings-panel">
+            <div className="form-grid">
+              <div className="form-group"><label>Mail server</label><input className="form-field" value={emailStatus.host || "Not set"} readOnly /></div>
+              <div className="form-group"><label>Port and security</label><input className="form-field" value={emailStatus.port ? `${emailStatus.port} · ${emailStatus.secure ? "SSL" : "STARTTLS"}` : "Not set"} readOnly /></div>
+              <div className="form-group"><label>Mailbox</label><input className="form-field" value={emailStatus.mailbox || "Not set"} readOnly /></div>
+              <div className="form-group"><label>Sender</label><input className="form-field" value={emailStatus.from} readOnly /></div>
+              <div className="form-group full"><label>Site address used in email links</label><input className="form-field" value={emailStatus.appUrl} readOnly /></div>
+            </div>
+            {emailStatus.missing.length > 0 && <div className="notice" style={{ marginTop: 18 }}><AlertTriangle size={13} /> Missing environment variables: {emailStatus.missing.join(", ")}</div>}
+            <form onSubmit={sendTestEmail} style={{ marginTop: 22 }}>
+              <div className="form-group full"><label htmlFor="email-test-address">Send a test email to</label><input id="email-test-address" className="form-field" type="email" value={testAddress} onChange={(event) => setTestAddress(event.target.value)} placeholder={user?.email || "you@example.com"} /></div>
+              <div className="inline-actions" style={{ marginTop: 14 }}><button className="button amber compact" type="submit" disabled={testing || !emailStatus.configured}>{testing ? "Sending…" : "Send test email"}</button><button className="button ghost compact" type="button" onClick={() => load("email")}><RefreshCw size={13} /> Recheck settings</button></div>
+            </form>
+            <p className="tiny-text" style={{ marginTop: 14 }}>Credentials live in environment variables, never in this panel. Change them on the server, then restart the API.</p>
+            <div className="table-wrap"><table className="data-table"><thead><tr><th>Variable</th><th>Purpose</th></tr></thead><tbody>{emailStatus.environmentKeys.map((entry) => <tr key={entry.key}><td className="mono">{entry.key}</td><td className="table-long">{entry.purpose}</td></tr>)}</tbody></table></div>
+          </div> : <div className="empty-state"><RefreshCw className="spin" size={22} /><span>Reading mail settings…</span></div>}
+        </section>
         : tab === "applications" ? <section className="panel">
           <div className="panel-head">
             <div>
@@ -1856,15 +2074,15 @@ function AuthenticatedRouter() {
   const { user, loading } = useSession();
   const [location] = useLocation();
   if (loading) return <div className="auth-loading"><RefreshCw className="spin" size={24} /><span>Checking secure session…</span></div>;
-  if (!user) return <Switch><Route path="/login" component={LoginPage} /><Route path="/activate" component={ActivationPage} /><Route path="/apply" component={ApplyPage} /><Route path="/welcome" component={LandingPage} /><Route component={LandingPage} /></Switch>;
+  if (!user) return <Switch><Route path="/login" component={LoginPage} /><Route path="/activate" component={ActivationPage} /><Route path="/forgot-password" component={ForgotPasswordPage} /><Route path="/reset-password" component={ResetPasswordPage} /><Route path="/privacy" component={PrivacyPage} /><Route path="/apply" component={ApplyPage} /><Route path="/welcome" component={LandingPage} /><Route component={LandingPage} /></Switch>;
   if (user.role === "operator" && (user.status !== "active" || user.assessmentStatus !== "approved")) return <ErrorBoundary resetKey={location}><TrainingPage /></ErrorBoundary>;
   if (user.role === "operator" && location === "/training") return <QueuePage />;
-  return <ErrorBoundary resetKey={location}><Switch><Route path="/" component={HomePage} /><Route path="/earnings" component={EarningsPage} /><Route path="/conversation/:id" component={ConversationRoute} /><Route path="/reports" component={ReportsPage} /><Route path="/recruiter" component={RecruiterPage} /><Route path="/reviews" component={OperatorReviewsPage} /><Route path="/admin" component={AdminPage} /><Route path="/settings" component={SettingsPage} /><Route component={NotFound} /></Switch></ErrorBoundary>;
+  return <ErrorBoundary resetKey={location}><Switch><Route path="/" component={HomePage} /><Route path="/earnings" component={EarningsPage} /><Route path="/conversation/:id" component={ConversationRoute} /><Route path="/reports" component={ReportsPage} /><Route path="/recruiter" component={RecruiterPage} /><Route path="/reviews" component={OperatorReviewsPage} /><Route path="/admin" component={AdminPage} /><Route path="/settings" component={SettingsPage} /><Route path="/login" component={LoginPage} /><Route path="/activate" component={ActivationPage} /><Route path="/forgot-password" component={ForgotPasswordPage} /><Route path="/reset-password" component={ResetPasswordPage} /><Route path="/privacy" component={PrivacyPage} /><Route path="/apply" component={ApplyPage} /><Route component={NotFound} /></Switch></ErrorBoundary>;
 }
 
 function App() {
   const auth = useAuthState();
-  return <QueryClientProvider client={queryClient}><AuthContext.Provider value={auth}><TooltipProvider><AuthenticatedRouter /><Toaster /></TooltipProvider></AuthContext.Provider></QueryClientProvider>;
+  return <QueryClientProvider client={queryClient}><AuthContext.Provider value={auth}><TooltipProvider><SeoHead /><AuthenticatedRouter /><Toaster /></TooltipProvider></AuthContext.Provider></QueryClientProvider>;
 }
 
 export default App;
